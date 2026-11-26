@@ -194,6 +194,46 @@ public sealed class IdentitySignInTests(IdentityFactory site) : IClassFixture<Id
     }
 }
 
+/// <summary>A headless install (<c>MATPAPER_ADMIN_PASSWORD</c>): no setup page, the sign-in goes straight to MatIdentity, the seeded administrator is the local way in.</summary>
+public sealed class HeadlessInstallTests(HeadlessFactory site) : IClassFixture<HeadlessFactory>
+{
+    [DbFact]
+    public async Task Nobody_meets_the_setup_page_and_the_first_visit_ends_at_matidentity()
+    {
+        var browser = site.Browser();
+
+        var first = await browser.GetAsync("/");
+        Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        var login = Browser.PathOf(first.Headers.Location!);
+        Assert.StartsWith("/Account/Login", login);
+
+        var second = await browser.GetAsync(login);
+        Assert.Equal(HttpStatusCode.Redirect, second.StatusCode);
+        Assert.StartsWith(IdentityFactory.Authority + "/connect/authorize", second.Headers.Location!.OriginalString);
+
+        // The setup page is closed: there is an administrator already.
+        var setup = await browser.GetAsync("/Account/Setup");
+        Assert.Equal(HttpStatusCode.Redirect, setup.StatusCode);
+        Assert.Equal("/", Browser.PathOf(setup.Headers.Location!));
+    }
+
+    [DbFact]
+    public async Task The_seeded_administrator_signs_in_locally_and_is_seeded_once()
+    {
+        using var scope = site.Services.CreateScope();
+        var admin = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Users.AsNoTracking().Include(u => u.Role).SingleAsync();
+        Assert.Equal("admin", admin.Username);
+        Assert.Equal("Admin", admin.Role!.Name);
+
+        var signedIn = await new Browser(site).SignInAsync("/Account/Login?local=1", "admin", HeadlessFactory.Password);
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.Equal("/", Browser.PathOf(signedIn.Headers.Location!));
+
+        // With a user there, another value changes nothing.
+        Assert.False(await scope.ServiceProvider.GetRequiredService<MatPaper.Services.SignInService>().SeedAdministratorAsync("another-password"));
+    }
+}
+
 /// <summary>MatIdentity is configured but down: the sign-in page falls back to the local form instead of an error.</summary>
 public sealed class UnreachableIdentityTests(UnreachableIdentityFactory site) : IClassFixture<UnreachableIdentityFactory>
 {

@@ -17,6 +17,28 @@ public class SignInService(AppDbContext db, IHttpContextAccessor http, PasswordH
         return await db.Users.AnyAsync();
     }
 
+    /// <summary>The variable whose value seeds the first administrator (<see cref="SeedAdministratorAsync"/>).</summary>
+    public const string AdminPasswordVariable = "MATPAPER_ADMIN_PASSWORD";
+
+    /// <summary>The name of the seeded administrator.</summary>
+    public const string SeededAdminUsername = "admin";
+
+    /// <summary>
+    /// A headless install (Mattiverse sets <c>MATPAPER_ADMIN_PASSWORD</c> to a generated value): while there is no user at all, the administrator
+    /// <c>admin</c> is created with that password, so nobody meets the setup page and people sign in through MatIdentity right away.
+    /// Does nothing without a password or once a user exists (the password of an existing account is never changed from here).
+    /// </summary>
+    public async Task<bool> SeedAdministratorAsync(string? password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || await AnyUsersExistAsync())
+        {
+            return false;
+        }
+
+        await CreateUserAsync(SeededAdminUsername, "Administrator", email: null, password, ExternalSignInService.AdminRole, isActive: true, actingUserId: null);
+        return true;
+    }
+
     public async Task<User> CreateUserAsync(
         string username,
         string displayName,

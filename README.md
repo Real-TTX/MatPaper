@@ -366,6 +366,7 @@ Database, data folder and inbox folder are read at startup.
 | `MATPAPER_INBOX` | the inbox staging folder (default `{data}/inbox`), see "Data" |
 | `MATPAPER_TZ` | the time zone; wins over the settings page |
 | `MATPAPER_PUBLIC_URL` | the public address; wins over the settings page |
+| `MATPAPER_ADMIN_PASSWORD` | a headless install: while there is no user, the administrator `admin` is created with this password at the start, so there is no setup page. Mattiverse sets a generated value. Not set = the setup page, as before; it never changes an existing account |
 | `APP_VERSION` | the version shown in the footer (set by the image build) |
 | `MAT_API_KEY` | the key of the platform API (`X-Api-Key` on `/api/*`); not set = only a token of MatIdentity is accepted. Mattiverse sets it |
 | `MAT_PUBLIC_URL` | the public address as a broker (Mattiverse) sets it; wins over `MATPAPER_PUBLIC_URL` and the settings page, where it is shown locked (also in `/api/configure`) |

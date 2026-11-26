@@ -48,8 +48,9 @@ public class PaperFactory : WebApplicationFactory<Program>
     {
     }
 
-    protected PaperFactory(bool withKey, string? authority, bool reachable = true, bool seedAdmin = true, string? publicUrl = null)
+    protected PaperFactory(bool withKey, string? authority, bool reachable = true, bool seedAdmin = true, string? publicUrl = null, string? adminPassword = null)
     {
+        Environment.SetEnvironmentVariable(SignInService.AdminPasswordVariable, adminPassword);
         _authority = authority;
         _reachable = reachable;
         _seedAdmin = seedAdmin;
@@ -197,6 +198,12 @@ public sealed class PublicUrlFactory() : PaperFactory(withKey: true, authority: 
 
 /// <summary>A fresh installation: nobody has set it up yet (no user).</summary>
 public sealed class FreshFactory() : PaperFactory(withKey: true, authority: null, seedAdmin: false);
+
+/// <summary>A headless install as Mattiverse does it: nobody set it up, <c>MATPAPER_ADMIN_PASSWORD</c> and MatIdentity are set.</summary>
+public sealed class HeadlessFactory() : PaperFactory(withKey: true, authority: IdentityFactory.Authority, seedAdmin: false, adminPassword: HeadlessFactory.Password)
+{
+    public const string Password = "Generated-0123456789";
+}
 
 /// <summary>With <c>MATIDENTITY_AUTHORITY</c> (a MatIdentity that does not need to run).</summary>
 public sealed class IdentityFactory() : PaperFactory(withKey: true, authority: IdentityFactory.Authority)

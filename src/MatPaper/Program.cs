@@ -206,6 +206,14 @@ for (var attempt = 1; attempt <= maxAttempts; attempt++)
         app.Logger.LogInformation("Applying database migrations (attempt {Attempt}/{MaxAttempts}).", attempt, maxAttempts);
         db.Database.Migrate();
         app.Logger.LogInformation("Database migrations applied successfully.");
+
+        // A headless install (MATPAPER_ADMIN_PASSWORD): the first administrator is seeded, so there is no setup page.
+        if (scope.ServiceProvider.GetRequiredService<SignInService>()
+            .SeedAdministratorAsync(Environment.GetEnvironmentVariable(SignInService.AdminPasswordVariable)).GetAwaiter().GetResult())
+        {
+            app.Logger.LogInformation("Administrator '{Username}' seeded from {Variable}.", SignInService.SeededAdminUsername, SignInService.AdminPasswordVariable);
+        }
+
         break;
     }
     catch (Exception ex)

@@ -98,7 +98,7 @@ public sealed record ThemeChoice(string Mode, string Scheme, string Accent, bool
     {
         get
         {
-            var sb = new System.Text.StringBuilder($"data-app=\"{Controls.Ui.App.Id}\"");
+            var sb = new System.Text.StringBuilder($"data-app=\"{Controls.Ui.App.Id}\" data-look=\"airy\"");
             if (Mode is "light" or "dark")
             {
                 sb.Append(" data-theme=\"").Append(Mode).Append('"');

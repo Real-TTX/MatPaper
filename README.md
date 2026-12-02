@@ -170,6 +170,7 @@ look at the pages after a rebuild (MatDesign's `docs/VERSIONING.md` has the whol
 node <MatDesign>/tools/matui-check.js src/MatPaper/wwwroot/matui   # exit code 0: this version, nothing changed by hand
 ```
 
+- **Look:** the look is `airy` (`data-look` on `<html>` in every layout, MatDesign rule COLOR-12; `ThemeChoice.RootAttributes` and `offline.html` write it).
 - **Pages** use the toolkit's classes (`mat-*`) and a set of tag helpers (`src/MatPaper/Controls`): `<mp-field asp-for="…">`, `<mp-picker>`,
   `<mp-toolbar>` with its search, filters and sort, `<mp-table>`, `<mp-pager>`, `<mp-button>`, `<mp-icon>`. They write the toolkit's markup,
   so a page stays short and every field behaves the same everywhere.

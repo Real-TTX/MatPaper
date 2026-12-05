@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
@@ -62,10 +63,12 @@ public sealed class DocumentApiService
     private readonly CurrentUser _user;
     private readonly BarcodeOptions _barcodes;
     private readonly DocumentFilingService _filing;
+    private readonly DocumentStorageService _storage;
 
-    public DocumentApiService(AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing)
+    public DocumentApiService(AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing, DocumentStorageService storage)
     {
         _db = db;
+        _storage = storage;
         _user = user;
         _barcodes = config.ResolveBarcodeOptions();
         _filing = filing;
@@ -250,6 +253,16 @@ public sealed class DocumentApiService
         if (change.AddTags is { Count: > 0 } || change.RemoveTags is { Count: > 0 })
         {
             var all = await _db.Tags.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)).ToListAsync(ct);
+            if (change.CreateNames)
+            {
+                foreach (var name in (change.AddTags ?? []).Select(t => t.Trim()).Where(t => t.Length > 0 && Find(t, all) is null).Distinct(StringComparer.CurrentCultureIgnoreCase))
+                {
+                    var created = await NameIdAsync("addTags", JsonSerializer.SerializeToElement(name), _db.Tags.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
+                        n => new Tag { Name = n }, ct);
+                    all.Add(new NamedRef(created!.Value, name));
+                }
+            }
+
             var add = Match("addTags", change.AddTags ?? [], all);
             var remove = Match("removeTags", change.RemoveTags ?? [], all);
 
@@ -274,13 +287,251 @@ public sealed class DocumentApiService
             }
         }
 
+        var refile = await ApplyFilingAsync(document, change, now, ct);
+
         document.UpdateState = UpdateState.Updated;
         document.UpdateDate = now;
         document.UpdateUserId = _user.UserId;
-        await _db.SaveChangesAsync(ct);
-        await _filing.WriteMetadataFileAsync(document, ct);
+        try
+        {
+            if (refile)
+            {
+                // saves, moves a filed file where the template now puts it (back again when the save fails) and writes its metadata file
+                await _filing.RefileAndSaveAsync(document, ct);
+            }
+            else
+            {
+                await _db.SaveChangesAsync(ct);
+                await _filing.WriteMetadataFileAsync(document, ct);
+            }
+        }
+        catch (DbUpdateException ex) when (DocumentIngestService.IsNumberTaken(ex))
+        {
+            throw new ApiException(409, "archiveSerialNumber", "Another document has this archive number.");
+        }
 
+        await ApplyReviewAsync(document, change.Review, ct);
         return await GetAsync(id, ct);
+    }
+
+    /// <summary>
+    /// Title, date, correspondent, type, project and archive number of a change (what is sent); true when one of them changed what the path of a filed
+    /// file is made of. Names that do not exist are made when the change asks for it.
+    /// </summary>
+    private async Task<bool> ApplyFilingAsync(Document document, DocumentChange change, DateTime now, CancellationToken ct)
+    {
+        var refile = false;
+        if (change.Title is not null)
+        {
+            var title = change.Title.Trim();
+            if (title.Length == 0)
+            {
+                throw new ApiException(400, "title", "A title is required.");
+            }
+
+            refile |= title != document.Title;
+            document.Title = title;
+        }
+
+        if (change.Date.ValueKind != JsonValueKind.Undefined)
+        {
+            DateTime? date = null;
+            if (Text(change.Date, "date") is { } text)
+            {
+                date = DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                    ? DateTime.SpecifyKind(day.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc)
+                    : throw new ApiException(400, "date", "A date is yyyy-MM-dd, for example 2025-03-14.");
+            }
+
+            refile |= date != document.DocumentDate;
+            document.DocumentDate = date;
+        }
+
+        if (change.Correspondent.ValueKind != JsonValueKind.Undefined)
+        {
+            var id = await NameIdAsync<Correspondent>("correspondent", change.Correspondent,
+                _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted).Select(c => new NamedRef(c.Id, c.Name)),
+                change.CreateNames ? name => new Correspondent { Name = name } : null, ct);
+            refile |= id != document.CorrespondentId;
+            document.CorrespondentId = id;
+        }
+
+        if (change.Type.ValueKind != JsonValueKind.Undefined)
+        {
+            var id = await NameIdAsync<DocumentType>("type", change.Type,
+                _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
+                change.CreateNames ? name => new DocumentType { Name = name } : null, ct);
+            refile |= id != document.DocumentTypeId;
+            document.DocumentTypeId = id;
+        }
+
+        if (change.Project.ValueKind != JsonValueKind.Undefined)
+        {
+            // only a project the person may see; a project is never made here (it decides who sees the document)
+            document.ProjectId = await NameIdAsync<Project>("project", change.Project,
+                _db.Projects.Where(p => p.UpdateState != UpdateState.Deleted).AccessibleTo(_user).Select(p => new NamedRef(p.Id, p.Name)), null, ct);
+        }
+
+        if (change.ArchiveSerialNumber.ValueKind != JsonValueKind.Undefined)
+        {
+            long? number = change.ArchiveSerialNumber.ValueKind switch
+            {
+                JsonValueKind.Null => null,
+                JsonValueKind.Number when change.ArchiveSerialNumber.TryGetInt64(out var value) && value > 0 => value,
+                _ => throw new ApiException(400, "archiveSerialNumber", "The archive number is a whole number from 1."),
+            };
+            if (number is long wanted && wanted != document.ArchiveSerialNumber
+                && await _db.Documents.AnyAsync(d => d.ArchiveSerialNumber == wanted && d.Id != document.Id && d.UpdateState != UpdateState.Deleted, ct))
+            {
+                throw new ApiException(409, "archiveSerialNumber", "Another document has this archive number.");
+            }
+
+            refile |= number != document.ArchiveSerialNumber;
+            document.ArchiveSerialNumber = number;
+        }
+
+        return refile;
+    }
+
+    /// <summary><c>reviewed</c>: out of the inbox and filed, as the browser's "Confirm"; <c>pending</c>: back into the inbox (the file stays where it is).</summary>
+    private async Task ApplyReviewAsync(Document document, string? review, CancellationToken ct)
+    {
+        switch (review?.Trim().ToLowerInvariant())
+        {
+            case null or "":
+                return;
+            case "reviewed" when document.ReviewState == ReviewState.Reviewed:
+                return;
+            case "reviewed":
+                if (document.OcrState == OcrState.Pending)
+                {
+                    throw new ApiException(409, "review", "The document is still being processed – confirm it again in a moment.");
+                }
+
+                var mode = document.IsStaged ? FilingMode.FromStaging : FilingMode.KeepInPlace;
+                var result = await _filing.FileAsync(document, null, mode, _user.UserId, ct);
+                if (!result.Success)
+                {
+                    throw new ApiException(409, "review", result.Error ?? "The document could not be filed.");
+                }
+
+                return;
+            case "pending":
+                if (document.ReviewState != ReviewState.Pending)
+                {
+                    document.ReviewState = ReviewState.Pending;
+                    document.UpdateDate = DateTime.UtcNow;
+                    document.UpdateUserId = _user.UserId;
+                    await _db.SaveChangesAsync(ct);
+                    await _filing.WriteMetadataFileAsync(document, ct);
+                }
+
+                return;
+            default:
+                throw new ApiException(400, "review", "review is \"reviewed\" or \"pending\".");
+        }
+    }
+
+    /// <summary>Deletes a document as the browser does: its owner or an administrator, a key that may write; a filed file stays in its location.</summary>
+    public async Task DeleteAsync(long id, CancellationToken ct)
+    {
+        if (!CanWrite)
+        {
+            throw new ApiException(403, string.Empty, "This key may only read. Make a key that may write.");
+        }
+
+        var document = await _db.Documents.AccessibleTo(_user)
+            .FirstOrDefaultAsync(d => d.Id == id && d.UpdateState != UpdateState.Deleted, ct) ?? throw NotFound();
+        if (!DocumentAccess.IsOwnerOrAdmin(document, _user.UserId, _user.IsAdmin))
+        {
+            throw new ApiException(403, string.Empty, "Only the owner of a document (or an administrator) may delete it.");
+        }
+
+        // a staged document never reached a location: its inbox file goes as well (DocumentsEdit.OnPostDeleteAsync)
+        if (document.IsStaged)
+        {
+            _storage.TryDeleteStaged(document.RelativePath);
+            document.IsStaged = false;
+            document.RelativePath = string.Empty;
+        }
+
+        document.UpdateState = UpdateState.Deleted;
+        document.UpdateDate = DateTime.UtcNow;
+        document.UpdateUserId = _user.UserId;
+        await _db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The file of the picture of the first page, null while there is none.</summary>
+    public async Task<string?> ThumbnailPathAsync(long id, CancellationToken ct)
+    {
+        var thumbnail = await _db.Documents.AsNoTracking().AccessibleTo(_user)
+            .Where(d => d.Id == id && d.UpdateState != UpdateState.Deleted)
+            .Select(d => new { d.ThumbnailPath })
+            .FirstOrDefaultAsync(ct) ?? throw NotFound();
+        if (thumbnail.ThumbnailPath is null)
+        {
+            return null;
+        }
+
+        var path = Path.Combine(Environment.GetEnvironmentVariable("MATPAPER_DATA") ?? "/data", "thumbnails", thumbnail.ThumbnailPath);
+        return File.Exists(path) ? path : null;
+    }
+
+    /// <summary>The text of a value (null for JSON null or an empty string); a number becomes its digits.</summary>
+    private static string? Text(JsonElement value, string field) => value.ValueKind switch
+    {
+        JsonValueKind.Null => null,
+        JsonValueKind.String => value.GetString() is { } text && text.Trim().Length > 0 ? text.Trim() : null,
+        JsonValueKind.Number => value.GetRawText(),
+        _ => throw new ApiException(400, field, $"{field} is a name, an id or null."),
+    };
+
+    /// <summary>
+    /// The id of a name or id (null: removed). An unknown name is made by <paramref name="make"/> when it is given, else it is a 400.
+    /// </summary>
+    private async Task<long?> NameIdAsync<T>(string field, JsonElement value, IQueryable<NamedRef> known, Func<string, T>? make, CancellationToken ct)
+        where T : class
+    {
+        if (Text(value, field) is not { } text)
+        {
+            return null;
+        }
+
+        var all = await known.ToListAsync(ct);
+        if (Find(text, all) is long id and > 0)
+        {
+            return id;
+        }
+
+        if (make is null || value.ValueKind == JsonValueKind.Number)
+        {
+            throw new ApiException(400, field, $"There is no {field} \"{text}\".");
+        }
+
+        var now = DateTime.UtcNow;
+        var entity = make(text);
+        if (entity is BaseEntity audited)
+        {
+            audited.CreateDate = audited.UpdateDate = now;
+            audited.CreateUserId = audited.UpdateUserId = _user.UserId;
+        }
+
+        switch (entity)
+        {
+            case Correspondent correspondent:
+                correspondent.UpdateState = UpdateState.Created;
+                break;
+            case DocumentType type:
+                type.UpdateState = UpdateState.Created;
+                break;
+            case Tag tag:
+                tag.UpdateState = UpdateState.Created;
+                break;
+        }
+
+        _db.Add(entity);
+        await _db.SaveChangesAsync(ct);
+        return ((BaseEntity)(object)entity).Id;
     }
 
     public Task<List<NamedRef>> CorrespondentsAsync(CancellationToken ct)

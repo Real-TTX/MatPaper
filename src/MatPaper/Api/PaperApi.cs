@@ -119,8 +119,8 @@ public static class PaperApi
 
         api.MapGet("/me", (CurrentUser user) => new MeAnswer(
                 user.UserId ?? 0, user.Username ?? string.Empty, user.DisplayName ?? string.Empty, user.Role ?? string.Empty,
-                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty))
-            .WithSummary("Who the key belongs to and whether it may write.");
+                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty, MeAnswer.AllFeatures))
+            .WithSummary("Who the key belongs to, whether it may write and what this MatPaper can do (features: filing, delete, thumbnail).");
 
         api.MapGet("/documents", async ([AsParameters] FilterQuery query, DocumentApiService documents, CancellationToken ct, int page = 1, int pageSize = 50) =>
                 await documents.SearchAsync(await documents.ResolveAsync(query.ToFilter(), ct), page, pageSize, ct))
@@ -195,7 +195,18 @@ public static class PaperApi
 
         api.MapPatch("/documents/{id:long}", async (long id, DocumentChange change, DocumentApiService documents, CancellationToken ct) =>
                 await documents.ChangeAsync(id, change, ct))
-            .WithSummary("Change amounts, invoice number, due date and tags (a key that may write).");
+            .WithSummary("Change title, date, correspondent, type, project, archive number, review, amounts, invoice number, due date and tags (a key that may write). A filed file follows the template of its location.");
+
+        api.MapDelete("/documents/{id:long}", async (long id, DocumentApiService documents, CancellationToken ct) =>
+            {
+                await documents.DeleteAsync(id, ct);
+                return Results.NoContent();
+            })
+            .WithSummary("Delete a document as the browser does (its owner or an administrator, a key that may write). A filed file stays in its storage location.");
+
+        api.MapGet("/documents/{id:long}/thumbnail", async (long id, DocumentApiService documents, CancellationToken ct) =>
+                await documents.ThumbnailPathAsync(id, ct) is { } path ? Results.File(path, "image/webp") : Results.NotFound())
+            .WithSummary("The picture of the first page (WebP), 404 while there is none.");
 
         api.MapPost("/documents", async (HttpRequest request, DocumentApiService documents, DocumentIngestService ingest, CurrentUser user, CancellationToken ct) =>
             {

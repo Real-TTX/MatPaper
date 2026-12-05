@@ -80,10 +80,36 @@ public sealed record CurrencyTotalAnswer(string? Currency, int Count, decimal Gr
 
 /// <summary>
 /// A change of a document through the API: only what is sent changes (a missing field stays as it is). Amounts of an e-invoice come from its
-/// data and cannot be changed. Tags are named by id or by name and must exist.
+/// data and cannot be changed. Tags, correspondent and type are named by id or by name and must exist – unless <see cref="CreateNames"/> makes the
+/// missing ones. A change of title, date, correspondent, type or archive number moves a filed file where the template of its location puts it, as a
+/// change in the browser does.
 /// </summary>
 public sealed record DocumentChange
 {
+    /// <summary>The title (not empty).</summary>
+    public string? Title { get; init; }
+
+    /// <summary>The document's date as <c>yyyy-MM-dd</c>; <c>null</c> or <c>""</c> removes it (the day it was added counts then); missing: unchanged.</summary>
+    public System.Text.Json.JsonElement Date { get; init; }
+
+    /// <summary>The correspondent by name or id; <c>null</c> or <c>""</c> removes it; missing: unchanged.</summary>
+    public System.Text.Json.JsonElement Correspondent { get; init; }
+
+    /// <summary>The document type by name or id; <c>null</c> or <c>""</c> removes it; missing: unchanged.</summary>
+    public System.Text.Json.JsonElement Type { get; init; }
+
+    /// <summary>The project by name or id (one the person may see; never made); <c>null</c> or <c>""</c> removes it; missing: unchanged.</summary>
+    public System.Text.Json.JsonElement Project { get; init; }
+
+    /// <summary>The number of the paper original; <c>null</c> removes it; a number another document has is a 409.</summary>
+    public System.Text.Json.JsonElement ArchiveSerialNumber { get; init; }
+
+    /// <summary><c>reviewed</c> takes the document out of the inbox and files it (the "Confirm" of the browser); <c>pending</c> puts it back.</summary>
+    public string? Review { get; init; }
+
+    /// <summary>Correspondents, types and tags that do not exist yet are made (else an unknown name is a 400).</summary>
+    public bool CreateNames { get; init; }
+
     /// <summary>Gross amount; send it with <see cref="Net"/> or <see cref="Tax"/> and the third is worked out. <c>clearAmounts</c> removes them.</summary>
     public decimal? Gross { get; init; }
     public decimal? Net { get; init; }
@@ -102,8 +128,16 @@ public sealed record DocumentChange
     public IReadOnlyList<string>? RemoveTags { get; init; }
 }
 
-/// <summary>Who the key belongs to.</summary>
-public sealed record MeAnswer(long Id, string Username, string DisplayName, string Role, bool CanWrite, string KeyName);
+/// <summary>
+/// Who the key belongs to, and what this MatPaper can do through the API (<see cref="Features"/>: <c>filing</c> – PATCH of title, date, correspondent,
+/// type, project, archive number and review; <c>delete</c> – DELETE of a document; <c>thumbnail</c> – the picture of the first page), so a program
+/// knows before it asks.
+/// </summary>
+public sealed record MeAnswer(long Id, string Username, string DisplayName, string Role, bool CanWrite, string KeyName, IReadOnlyList<string> Features)
+{
+    /// <summary>What every MatPaper of this version can do through the API.</summary>
+    public static readonly IReadOnlyList<string> AllFeatures = ["filing", "delete", "thumbnail"];
+}
 
 /// <summary>The answer to an upload: one entry per document that came of the file (a ZIP or a stack with separator sheets gives several).</summary>
 public sealed record UploadAnswer(IReadOnlyList<UploadedDocument> Documents, IReadOnlyList<string> Failed);

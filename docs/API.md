@@ -22,8 +22,12 @@ Authorization: Bearer mp_…
 ```
 
 ```json
-{ "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "canWrite": false, "keyName": "MatBill" }
+{ "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "canWrite": false, "keyName": "MatBill",
+  "features": ["filing", "delete", "thumbnail"] }
 ```
+
+`features` says what this MatPaper can do through the API, so a program (ThixPaper) knows before it asks: `filing` – PATCH of title, date,
+correspondent, type, project, archive number and review; `delete` – DELETE of a document; `thumbnail` – the picture of the first page.
 
 - Only the header `Authorization: Bearer mp_…` counts. The cookie of a signed-in browser does **not** open the API (its endpoints take
   no anti-forgery token, so a page elsewhere must not be able to call them in someone's name).
@@ -110,10 +114,12 @@ currency is a three-letter code (`EUR`).
 | `GET /documents/{id}/text` | its recognised text (`text/plain`) |
 | `GET /documents/{id}/file` | its file as it was added (range requests work) |
 | `GET /documents/{id}/xml` | the original XML of an imported XRechnung (`hasXml: true`) |
+| `GET /documents/{id}/thumbnail` | the picture of its first page (WebP); `404` while there is none |
 | `GET /documents/totals?…` | the sums of a filter, see below |
 | `GET /documents/export?…&format=zip` | the documents of a filter as a ZIP: the files (named `2025-03-14 Stadtwerke - Stromabrechnung.pdf`), the e-invoice XMLs and `Overview.csv`; at most 2000 documents |
 | `GET /documents/export?…&format=csv` | the table alone |
-| `PATCH /documents/{id}` | change amounts, invoice number, due date, tags (a key that may write) |
+| `PATCH /documents/{id}` | change title, date, correspondent, type, project, archive number, review, amounts, invoice number, due date, tags (a key that may write) |
+| `DELETE /documents/{id}` | delete it as the browser does (its owner or an administrator, a key that may write); `204` |
 | `POST /documents` | add a document (a key that may write) |
 | `GET /correspondents`, `/document-types`, `/tags`, `/projects` | the names and ids for the filters |
 
@@ -147,7 +153,30 @@ Content-Type: application/json
 Only what is sent changes. Two of `gross`, `net` and `tax` give the third; three that do not add up (a cent either way) are a `400`.
 `clearAmounts: true` removes amounts, currency and due date. Tags are named by id or name and must exist. The amounts of an e-invoice
 are a `409`. The person needs the right to edit the document (owner, common area, shared to edit, administrator); the answer is the
-document as it is now. Title, date, correspondent and type are not changed through the API: they decide where the file lies.
+document as it is now.
+
+The filing of a document changes the same way (`features` has `filing`):
+
+```http
+PATCH /api/v1/documents/412
+Content-Type: application/json
+
+{ "title": "Stromabrechnung 2025", "date": "2025-03-14", "correspondent": "Stadtwerke", "type": "Rechnung", "project": null,
+  "archiveSerialNumber": 117, "review": "reviewed", "createNames": true }
+```
+
+| Field | Meaning |
+|---|---|
+| `title` | not empty |
+| `date` | `yyyy-MM-dd`; `null` or `""` removes it (the day it was added counts then) |
+| `correspondent`, `type` | by name or id; `null` or `""` removes it; an unknown name is a `400` unless `createNames: true` makes it (tags of `addTags` too) |
+| `project` | by name or id, one the person may see; never made; `null` removes it |
+| `archiveSerialNumber` | a whole number from 1, `null` removes it; a number another document has is a `409` |
+| `review` | `reviewed` takes the document out of the inbox and files it (the browser's "Confirm"; `409` while its text is still being read), `pending` puts it back |
+
+A field that is not sent stays as it is (`null` is a value here). When title, date, correspondent, type or archive number change, a filed file
+moves where the template of its storage location now puts it – exactly as a change in the browser does; a file MatPaper found where it lay keeps
+its place.
 
 ### Adding a document
 

@@ -19,4 +19,7 @@ public class CurrentUser(IHttpContextAccessor http)
     public bool IsAuthenticated => Principal?.Identity?.IsAuthenticated ?? false;
 
     public bool IsAdmin => Role == "Admin";
+
+    /// <summary>Any other claim of the signed-in person (the API key sets whether it may write).</summary>
+    public string? Claim(string type) => Principal?.FindFirstValue(type);
 }

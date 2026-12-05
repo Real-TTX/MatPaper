@@ -26,6 +26,14 @@
     {
         <span class="mat-pill mat-pill--plain">@L["Not analyzed yet"]</span>
     }
+    @if (row.IsEInvoice)
+    {
+        <span class="mat-pill mat-pill--plain" data-tip='@L["Structured invoice data (XRechnung / ZUGFeRD)"]'>@L["E-invoice"]</span>
+    }
+    @if (row.GrossAmount is decimal amount)
+    {
+        <span class="mat-pill mat-pill--plain mat-mono" data-tip='@(row.IsEInvoice ? L["Amount from the e-invoice"].Value : L["Amount read from the text: check it when you confirm"].Value)'>@Fmt.Money(amount, row.Currency)</span>
+    }
     @if (m.AsnEnabled && row.ArchiveSerialNumber is long asn)
     {
         <span class="mat-pill mat-pill--plain mat-mono" data-tip='@L["Archive number"]'>@m.AsnText(asn)</span>

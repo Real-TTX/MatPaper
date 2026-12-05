@@ -142,6 +142,11 @@ sign-in page.
   documents; a stamp copy of a PDF with its number
 - **E-invoices** (XRechnung, ZUGFeRD, Factur-X): amounts, due date, VAT ID, IBAN and buyer are read from
   the structured data; a bare XRechnung XML becomes a readable PDF with the XML kept next to it
+- **Amounts, sums and export**: the total of an invoice or quote without e-invoice data is read from its text (or typed);
+  inbox and document list show it, the list adds up whatever the filter finds (per currency, with the count of documents
+  without an amount) and exports it as a ZIP (files, XML, a table) or a CSV table
+- **API and MCP server** with personal keys (Account → API): documents, invoice data, sums, export and upload for programs
+  ([docs/API.md](docs/API.md)), and the same for AI assistants ([docs/MCP.md](docs/MCP.md))
 - **Metadata files** (`.matpaper.json`) next to the documents, so an archive can be read back into a
   fresh database
 - Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks
@@ -320,6 +325,22 @@ into an A4 PDF so it behaves like any other document; the original is saved next
 `{file}.pdf.xml` and can be downloaded from the document. To collect e-invoices from a mailbox or
 folder add `.xml` to the task's attachment extensions.
 
+**Amounts.** Every document can carry gross, net and VAT amount, currency, due date and invoice number. An e-invoice brings
+its own (they cannot be changed by hand); for an invoice, a quote or a receipt without such data the analysis reads the total from
+the recognised text - the amount on the line of *Gesamtbetrag*, *Rechnungsbetrag*, *zu zahlen*, *Total* and the like, net and VAT
+only when they add up to it - as a suggestion that waits in the inbox. Documents of other types (statements, contracts) are left
+alone. The document page has an *Amount* section to type or correct them (two of gross, net and VAT are enough). **Credit notes
+are negative**, read from the e-invoice type or the document type *Gutschrift*, so sums are right. The inbox shows the amount and
+the *E-invoice* badge on every row; the document list has an amount column, a filter *with / without an amount* and the sorts by
+amount.
+
+**Sums and export.** Above the document list stand the sums of everything the filter finds (not just the page): gross per currency,
+net and VAT when every document has them, and how many documents have no amount, with a link to them. *Export (ZIP)* gives the files of
+all these documents (named `2025-03-14 Stadtwerke - Stromabrechnung.pdf`), the XML of e-invoices and a table `Übersicht.csv` with
+date, correspondent, title, type, invoice number, amounts, due date, tags and the sums at the end (German: `;` and decimal comma, so a
+spreadsheet opens it as it is); *Table (CSV)* gives the table alone. So "everything of correspondent X in 2025, with the total, for the
+tax adviser" is a filter and one click. At most 2000 documents go into one ZIP.
+
 **Metadata files.** A storage location can write a `{file}.matpaper.json` next to every filed
 document (System → Storage locations → *Write metadata files*). It holds title, date, type,
 correspondent, project, tags, invoice data and the review state - by name, not by id. Whatever
@@ -428,6 +449,22 @@ does not sign in again by itself.
 - The other way round, MatIdentity posts a signed logout token to `POST /signout-backchannel` when the person signs out there (or an
   administrator ends their sessions): MatPaper deletes the sessions that began with that MatIdentity session (`sid`, kept with the
   session), or with the subject alone every session of the linked user; their next request is signed out.
+
+## API and MCP server
+
+Programs and AI assistants use MatPaper in the name of a person, with a **personal key** made under **Account → API** (shown once,
+only its SHA-256 is kept; read only, or *may write*; revocable; the list shows when each was last used). A key sees exactly what its
+person sees.
+
+- **`/api/v1`** ([docs/API.md](docs/API.md), OpenAPI at `/api/v1/openapi.json`): documents with their invoice data and the filters of
+  the document list (correspondents, types, tags and projects also **by name**), sums per currency, the export as ZIP or CSV, the file
+  and the XML of a document, changing amounts and tags, adding documents; the master data. The document also describes how a program
+  keeps a copy in step (what MatBill does with the expenses tagged *Finanzamt*).
+- **`/mcp`** ([docs/MCP.md](docs/MCP.md)): the same as tools for an assistant (`search_documents`, `get_document`, `invoice_totals`,
+  the lists, `set_invoice_amounts`, `tag_document`). `claude mcp add --transport http matpaper https://…/mcp --header "Authorization: Bearer mp_…"`.
+
+Both take only the key in `Authorization: Bearer`, never the cookie of the browser and never `MAT_API_KEY` (that one is for the
+platform's `/api` above, which knows no person).
 
 ## Tests
 

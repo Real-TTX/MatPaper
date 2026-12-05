@@ -21,7 +21,7 @@ public sealed class InvoicePdfRenderer
             : "";
         string Day(DateTime? v) => v.HasValue ? v.Value.ToString("dd.MM.yyyy", culture) : "";
 
-        var credit = (d.TypeCode ?? string.Empty).Contains("Credit", StringComparison.OrdinalIgnoreCase);
+        var credit = d.IsCreditNote;
         var title = credit ? T("Gutschrift", "Credit note") : T("Rechnung", "Invoice");
 
         return Document.Create(container =>

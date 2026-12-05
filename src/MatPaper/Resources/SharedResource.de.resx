@@ -1305,4 +1305,54 @@
   <data name="What MatPaper uses of other apps and adds to a home screen" xml:space="preserve"><value>Was MatPaper von anderen Apps nutzt und einem Home-Screen hinzufügt</value></data>
   <data name="Mailboxes, shares and cloud drives have a page of their own:" xml:space="preserve"><value>Postfächer, Freigaben und Cloud-Speicher haben eine eigene Seite:</value></data>
   <data name="Set by the variable MAT_PUBLIC_URL (Mattiverse sets it); it cannot be changed here." xml:space="preserve"><value>Festgelegt durch die Variable MAT_PUBLIC_URL (Mattiverse setzt sie); hier lässt sie sich nicht ändern.</value></data>
+  <data name="(file missing)" xml:space="preserve"><value>(Datei fehlt)</value></data>
+  <data name="A currency is three letters, for example EUR." xml:space="preserve"><value>Eine Währung sind drei Buchstaben, zum Beispiel EUR.</value></data>
+  <data name="A key lets a program (MatBill, a script, an AI assistant) use MatPaper in your name: it sees exactly what you see. Without &quot;may write&quot; it only reads." xml:space="preserve"><value>Mit einem Schlüssel nutzt ein Programm (MatBill, ein Skript, ein KI-Assistent) MatPaper in Ihrem Namen: Es sieht genau das, was Sie sehen. Ohne „Darf schreiben“ liest es nur.</value></data>
+  <data name="API" xml:space="preserve"><value>API</value></data>
+  <data name="Amount" xml:space="preserve"><value>Betrag</value></data>
+  <data name="Amount (highest first)" xml:space="preserve"><value>Betrag (höchster zuerst)</value></data>
+  <data name="Amount (lowest first)" xml:space="preserve"><value>Betrag (niedrigster zuerst)</value></data>
+  <data name="Amount from the e-invoice" xml:space="preserve"><value>Betrag aus der E-Rechnung</value></data>
+  <data name="Amount read from the text: check it when you confirm" xml:space="preserve"><value>Betrag aus dem Text gelesen: beim Bestätigen prüfen</value></data>
+  <data name="An AI assistant connects to the MCP server at {0} with the same key, for example in Claude Code:" xml:space="preserve"><value>Ein KI-Assistent verbindet sich mit demselben Schlüssel mit dem MCP-Server unter {0}, zum Beispiel in Claude Code:</value></data>
+  <data name="At most 100 characters." xml:space="preserve"><value>Höchstens 100 Zeichen.</value></data>
+  <data name="At most {0} documents fit in one export; narrow the filter (for example to one year)." xml:space="preserve"><value>In einen Export passen höchstens {0} Dokumente; grenzen Sie den Filter ein (zum Beispiel auf ein Jahr).</value></data>
+  <data name="Currency" xml:space="preserve"><value>Währung</value></data>
+  <data name="Export (ZIP)" xml:space="preserve"><value>Exportieren (ZIP)</value></data>
+  <data name="File" xml:space="preserve"><value>Datei</value></data>
+  <data name="For invoices, quotes and receipts: the amounts show in the lists, are summed up and exported. Two of gross, net and VAT are enough, the third is worked out." xml:space="preserve"><value>Für Rechnungen, Angebote und Belege: Die Beträge stehen in den Listen, werden summiert und exportiert. Zwei von Brutto, Netto und USt genügen, der dritte wird ausgerechnet.</value></data>
+  <data name="Give the key a name, for example the program that uses it." xml:space="preserve"><value>Geben Sie dem Schlüssel einen Namen, zum Beispiel das Programm, das ihn nutzt.</value></data>
+  <data name="How to use it" xml:space="preserve"><value>So wird er genutzt</value></data>
+  <data name="Keep it like a password. MatPaper only keeps a fingerprint of it: a lost key cannot be shown again, only replaced." xml:space="preserve"><value>Bewahren Sie ihn wie ein Passwort auf. MatPaper speichert nur einen Fingerabdruck davon: Ein verlorener Schlüssel lässt sich nicht wieder anzeigen, nur ersetzen.</value></data>
+  <data name="Key" xml:space="preserve"><value>Schlüssel</value></data>
+  <data name="Last used" xml:space="preserve"><value>Zuletzt benutzt</value></data>
+  <data name="Make a key" xml:space="preserve"><value>Schlüssel erstellen</value></data>
+  <data name="May write (set amounts and tags, add documents)" xml:space="preserve"><value>Darf schreiben (Beträge und Schlagwörter setzen, Dokumente hinzufügen)</value></data>
+  <data name="Net and VAT do not add up to the gross amount." xml:space="preserve"><value>Netto und USt ergeben zusammen nicht den Bruttobetrag.</value></data>
+  <data name="New key" xml:space="preserve"><value>Neuer Schlüssel</value></data>
+  <data name="No keys yet." xml:space="preserve"><value>Noch keine Schlüssel.</value></data>
+  <data name="Only the table of all documents of this filter, for a spreadsheet" xml:space="preserve"><value>Nur die Tabelle aller Dokumente dieses Filters, für eine Tabellenkalkulation</value></data>
+  <data name="Reads" xml:space="preserve"><value>Liest</value></data>
+  <data name="Reads and writes" xml:space="preserve"><value>Liest und schreibt</value></data>
+  <data name="Revoke the key &quot;{0}&quot;? Programs that use it lose their access at once." xml:space="preserve"><value>Den Schlüssel „{0}“ widerrufen? Programme, die ihn nutzen, verlieren sofort den Zugang.</value></data>
+  <data name="Revoked" xml:space="preserve"><value>Widerrufen</value></data>
+  <data name="Rights" xml:space="preserve"><value>Rechte</value></data>
+  <data name="Show the {0} without an amount" xml:space="preserve"><value>Die {0} ohne Betrag zeigen</value></data>
+  <data name="Table (CSV)" xml:space="preserve"><value>Tabelle (CSV)</value></data>
+  <data name="The API answers at {0}; its description is {1}." xml:space="preserve"><value>Die API antwortet unter {0}; ihre Beschreibung steht unter {1}.</value></data>
+  <data name="The files of all documents of this filter and a table of them, as a ZIP" xml:space="preserve"><value>Die Dateien aller Dokumente dieses Filters und eine Tabelle dazu, als ZIP</value></data>
+  <data name="The key &quot;{0}&quot; was revoked: it no longer works." xml:space="preserve"><value>Der Schlüssel „{0}“ wurde widerrufen: Er funktioniert nicht mehr.</value></data>
+  <data name="This is not an amount (for example 1.234,56)." xml:space="preserve"><value>Das ist kein Betrag (zum Beispiel 1.234,56).</value></data>
+  <data name="Total" xml:space="preserve"><value>Summe</value></data>
+  <data name="Total (gross)" xml:space="preserve"><value>Summe (brutto)</value></data>
+  <data name="Totals" xml:space="preserve"><value>Summen</value></data>
+  <data name="With an amount" xml:space="preserve"><value>Mit Betrag</value></data>
+  <data name="Without an amount" xml:space="preserve"><value>Ohne Betrag</value></data>
+  <data name="You have {0} keys already: revoke one you no longer use." xml:space="preserve"><value>Sie haben schon {0} Schlüssel: Widerrufen Sie einen, den Sie nicht mehr nutzen.</value></data>
+  <data name="Your keys" xml:space="preserve"><value>Ihre Schlüssel</value></data>
+  <data name="Your new key, shown only this once:" xml:space="preserve"><value>Ihr neuer Schlüssel, nur dieses eine Mal angezeigt:</value></data>
+  <data name="e.g. MatBill or Claude" xml:space="preserve"><value>z. B. MatBill oder Claude</value></data>
+  <data name="never" xml:space="preserve"><value>nie</value></data>
+  <data name="none" xml:space="preserve"><value>keiner</value></data>
+  <data name="{0} of {1} documents with an amount" xml:space="preserve"><value>{0} von {1} Dokumenten mit Betrag</value></data>
 </root>

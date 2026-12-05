@@ -126,9 +126,51 @@ public sealed class DocumentAnalysisService
                     changedDate = true;
                 }
             }
+
+            // The total of an invoice or a quote without structured data, read from its text: a suggestion the inbox shows.
+            if (!document.IsEInvoice && CanSet(document.GrossAmount, options) && await MoneyKindAsync(document, ct) is { } kind
+                && kind != MoneyKind.None && InvoiceAmountReader.Read(document.OcrText) is { } amount)
+            {
+                // a credit note gives money back: negative, like the structured ones
+                decimal? Signed(decimal? v) => kind == MoneyKind.Credit && v is decimal x ? -Math.Abs(x) : v;
+                document.GrossAmount = Signed(amount.Gross);
+                document.NetAmount = Signed(amount.Net);
+                document.TaxAmount = Signed(amount.Tax);
+                document.Currency = amount.Currency;
+                changedInvoiceNo = true;
+            }
         }
 
         return new AnalysisResult(invoice is not null, changedType, changedCorr, changedDate, changedInvoiceNo);
+    }
+
+    // The document types whose total is worth reading (the seeded German names and their English counterparts); a statement or a contract
+    // also has sums in it, but none that is "the amount" of the document.
+    private static readonly HashSet<string> MoneyTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Rechnung", "Angebot", "Auftragsbestätigung", "Gutschrift", "Mahnung", "Quittung", "Beleg", "Kassenbon", "Kostenvoranschlag",
+        "Invoice", "Quote", "Offer", "Order confirmation", "Credit note", "Reminder", "Receipt",
+    };
+
+    private static readonly HashSet<string> CreditTypes = new(StringComparer.OrdinalIgnoreCase) { "Gutschrift", "Credit note" };
+
+    private enum MoneyKind { None, Amount, Credit }
+
+    /// <summary>Whether the total of the document is worth reading: it has no type, or one with a total (invoice, quote, receipt ...); a credit note is told apart.</summary>
+    private async Task<MoneyKind> MoneyKindAsync(Document document, CancellationToken ct)
+    {
+        if (document.DocumentTypeId is not long typeId)
+        {
+            return MoneyKind.Amount;
+        }
+
+        var name = document.DocumentType?.Id == typeId
+            ? document.DocumentType.Name
+            : await _db.DocumentTypes.Where(t => t.Id == typeId).Select(t => t.Name).FirstOrDefaultAsync(ct);
+        return name is null ? MoneyKind.Amount
+            : CreditTypes.Contains(name.Trim()) ? MoneyKind.Credit
+            : MoneyTypes.Contains(name.Trim()) ? MoneyKind.Amount
+            : MoneyKind.None;
     }
 
     private static bool ApplyInvoiceFacts(Document document, InvoiceData invoice)
@@ -136,10 +178,13 @@ public sealed class DocumentAnalysisService
         var before = (document.IsEInvoice, document.NetAmount, document.TaxAmount, document.GrossAmount, document.Currency,
             document.DueDate, document.SellerVatId, document.SellerIban, document.BuyerName, document.BuyerReference);
 
+        // A credit note gives money back: its amounts are kept negative, so a sum over invoices and credit notes is right.
+        decimal? Signed(decimal? value) => invoice.IsCreditNote && value is decimal v ? -Math.Abs(v) : value;
+
         document.IsEInvoice = true;
-        document.NetAmount = invoice.NetAmount;
-        document.TaxAmount = invoice.TaxAmount;
-        document.GrossAmount = invoice.GrossAmount;
+        document.NetAmount = Signed(invoice.NetAmount);
+        document.TaxAmount = Signed(invoice.TaxAmount);
+        document.GrossAmount = Signed(invoice.GrossAmount);
         document.Currency = string.IsNullOrWhiteSpace(invoice.Currency) ? null : invoice.Currency;
         document.DueDate = invoice.DueDate.HasValue ? DateTime.SpecifyKind(invoice.DueDate.Value, DateTimeKind.Utc) : null;
         document.SellerVatId = invoice.SellerVatId;

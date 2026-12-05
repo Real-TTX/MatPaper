@@ -62,11 +62,19 @@
             <mp-field asp-for="AsnTo" kind="number" label='@L["Archive number to"]' min="1" step="1" inputmode="numeric" />
         }
 
+        <mp-toolbar-select name="Amount" label='@L["Amount"]' value="@Model.Amount">
+            <option value="all">@L["All"]</option>
+            <option value="with">@L["With an amount"]</option>
+            <option value="without">@L["Without an amount"]</option>
+        </mp-toolbar-select>
+
         <mp-toolbar-sort value="@Model.Sort">
             <option value="added">@L["Recently added"]</option>
             <option value="newest">@L["Document date"]</option>
             <option value="oldest">@L["Oldest first"]</option>
             <option value="title">@L["Title"]</option>
+            <option value="amount_desc">@L["Amount (highest first)"]</option>
+            <option value="amount">@L["Amount (lowest first)"]</option>
             @if (Model.AsnEnabled)
             {
                 <option value="asn">@L["Archive number"]</option>
@@ -76,6 +84,8 @@
     </mp-toolbar>
 
     <partial name="_FilterChips" model="Model.Filters" />
+
+    <partial name="_Totals" model="Model.Totals" />
 
     @if (Model.Rows.Count == 0)
     {
@@ -103,6 +113,7 @@
                     {
                         <th scope="col" class="mat-hide-sm">@L["Archive no."]</th>
                     }
+                    <th scope="col" class="mat-hide-sm mp-cell-amount">@L["Amount"]</th>
                     <th scope="col">@L["Date"]</th>
                     <th scope="col"><span class="mat-sr-only">@L["Actions"]</span></th>
                 </tr>
@@ -150,7 +161,7 @@
                                     {
                                         <span class="mat-pill mat-pill--plain" data-tip='@L["Structured invoice data (XRechnung / ZUGFeRD)"]'>@L["E-invoice"]</span>
                                     }
-                                    <small class="mp-doc-sub">@(d.Correspondent?.Name ?? "—")@(d.DocumentType != null ? " · " + d.DocumentType.Name : "")@(Model.AsnText(d) is { } subNumber ? " · " + subNumber : "")</small>
+                                    <small class="mp-doc-sub">@(d.Correspondent?.Name ?? "—")@(d.DocumentType != null ? " · " + d.DocumentType.Name : "")@(Model.AsnText(d) is { } subNumber ? " · " + subNumber : "")@(d.GrossAmount is decimal subAmount ? " · " + Fmt.Money(subAmount, d.Currency) : "")</small>
                                     @if (rowTags.Count > 0)
                                     {
                                         <span class="mp-doc-tags">
@@ -179,6 +190,7 @@
                         {
                             <td class="mat-hide-sm mat-mono">@(Model.AsnText(d) ?? "—")</td>
                         }
+                        <td class="mat-hide-sm mat-mono mp-cell-amount">@Fmt.Money(d.GrossAmount, d.Currency)</td>
                         <td class="mat-mono mp-cell-date" data-label="">@Fmt.Date(d.DocumentDate ?? d.CreateDate)</td>
                         <td class="mat-table__cell-actions">
                             <div class="mat-table__actions">
@@ -266,6 +278,10 @@
                             {
                                 <span class="mat-pill mat-pill--plain" data-tip='@L["Structured invoice data (XRechnung / ZUGFeRD)"]'>@L["E-invoice"]</span>
                             }
+                            @if (d.GrossAmount is decimal cardAmount)
+                            {
+                                <span class="mat-pill mat-pill--plain mat-mono" data-tip='@L["Amount"]'>@Fmt.Money(cardAmount, d.Currency)</span>
+                            }
                             @if (Model.AsnText(d) is { } cardNumber)
                             {
                                 <span class="mat-pill mat-pill--plain mat-mono" data-tip='@L["Archive number"]'>@cardNumber</span>
@@ -295,5 +311,10 @@
 
     <div class="mat-actions">
         <mp-button variant="primary" href="/Documents/Upload" icon="plus">@L["Add documents"]</mp-button>
+        @if (Model.Rows.Count > 0 && !Model.ShowingDeleted)
+        {
+            <mp-button variant="secondary" href="@Model.ExportUrl("zip")" icon="download" data-no-busy data-tip='@L["The files of all documents of this filter and a table of them, as a ZIP"]'>@L["Export (ZIP)"]</mp-button>
+            <mp-button variant="ghost" href="@Model.ExportUrl("csv")" icon="table" data-no-busy data-tip='@L["Only the table of all documents of this filter, for a spreadsheet"]'>@L["Table (CSV)"]</mp-button>
+        }
     </div>
 </div>

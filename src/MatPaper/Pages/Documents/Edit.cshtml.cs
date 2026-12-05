@@ -138,6 +138,14 @@ public class EditModel : PageModel
         public long? CorrespondentId { get; set; }
         public long? ProjectId { get; set; }
         public long? StorageLocationId { get; set; }
+
+        // The amounts of an invoice or a quote, as typed (German or English notation); an e-invoice keeps the ones of its data.
+        public string? GrossAmount { get; set; }
+        public string? NetAmount { get; set; }
+        public string? TaxAmount { get; set; }
+        public string? Currency { get; set; }
+        public DateTime? DueDate { get; set; }
+        public string? InvoiceNumber { get; set; }
     }
 
     public record TagOption(long Id, string Name, string? Color, bool Selected);
@@ -174,7 +182,13 @@ public class EditModel : PageModel
             DocumentTypeId = document.DocumentTypeId,
             CorrespondentId = document.CorrespondentId,
             ProjectId = document.ProjectId,
-            StorageLocationId = document.StorageLocationId
+            StorageLocationId = document.StorageLocationId,
+            GrossAmount = Money.ToInput(document.GrossAmount),
+            NetAmount = Money.ToInput(document.NetAmount),
+            TaxAmount = Money.ToInput(document.TaxAmount),
+            Currency = document.Currency,
+            DueDate = document.DueDate,
+            InvoiceNumber = document.InvoiceNumber
         };
 
         SelectedTagIds = document.DocumentTags.Select(dt => dt.TagId).ToArray();
@@ -438,6 +452,56 @@ public class EditModel : PageModel
     /// <summary>Save metadata, then file the document into the selected location and mark it reviewed.</summary>
     public Task<IActionResult> OnPostSaveConfirmAsync() => SaveAsync(confirm: true);
 
+    /// <summary>
+    /// The typed amounts, completed (two of gross, net and VAT give the third), or null with an error in the model state. The currency
+    /// defaults to the euro once there is an amount.
+    /// </summary>
+    private (decimal? Gross, decimal? Net, decimal? Tax, string? Currency)? ReadAmounts()
+    {
+        decimal? Read(string? text, string field)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            if (Money.TryParse(text, out var value))
+            {
+                return value;
+            }
+
+            ModelState.AddModelError(field, _l["This is not an amount (for example 1.234,56)."]);
+            return null;
+        }
+
+        var gross = Read(Input.GrossAmount, "Input.GrossAmount");
+        var net = Read(Input.NetAmount, "Input.NetAmount");
+        var tax = Read(Input.TaxAmount, "Input.TaxAmount");
+        if (!ModelState.IsValid)
+        {
+            return null;
+        }
+
+        string? currency = null;
+        if (!string.IsNullOrWhiteSpace(Input.Currency))
+        {
+            currency = Money.NormalizeCurrency(Input.Currency);
+            if (currency is null)
+            {
+                ModelState.AddModelError("Input.Currency", _l["A currency is three letters, for example EUR."]);
+                return null;
+            }
+        }
+
+        if (Money.Complete(gross, net, tax) is not { } complete)
+        {
+            ModelState.AddModelError("Input.GrossAmount", _l["Net and VAT do not add up to the gross amount."]);
+            return null;
+        }
+
+        return (complete.Gross, complete.Net, complete.Tax, complete.Gross is null ? null : currency ?? "EUR");
+    }
+
     private async Task<IActionResult> SaveAsync(bool confirm)
     {
         ViewData["Breadcrumb"] = "Documents / Edit";
@@ -486,6 +550,9 @@ public class EditModel : PageModel
         {
             await ValidateArchiveNumberAsync(wantedNumber, document.Id);
         }
+
+        // The amounts: typed for a document without structured data; an e-invoice keeps the ones of its data (the page shows them read-only).
+        var amounts = document.IsEInvoice ? null : ReadAmounts();
 
         if (!ModelState.IsValid)
         {
@@ -613,6 +680,16 @@ public class EditModel : PageModel
         document.ProjectId = Input.ProjectId;
         document.StorageLocationId = Input.StorageLocationId;
         document.ArchiveSerialNumber = archiveNumber;
+        if (amounts is { } typed)
+        {
+            document.GrossAmount = typed.Gross;
+            document.NetAmount = typed.Net;
+            document.TaxAmount = typed.Tax;
+            document.Currency = typed.Gross is null ? null : typed.Currency;
+            document.DueDate = Input.DueDate.HasValue ? DateTime.SpecifyKind(Input.DueDate.Value.Date, DateTimeKind.Utc) : null;
+            document.InvoiceNumber = string.IsNullOrWhiteSpace(Input.InvoiceNumber) ? null : Input.InvoiceNumber.Trim();
+        }
+
         document.UpdateState = UpdateState.Updated;
         document.UpdateDate = now;
         document.UpdateUserId = _currentUser.UserId;

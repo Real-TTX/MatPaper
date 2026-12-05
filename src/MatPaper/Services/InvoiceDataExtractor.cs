@@ -23,6 +23,9 @@ public sealed record InvoiceData(
     public decimal? TaxAmount { get; init; }
     public decimal? GrossAmount { get; init; }
 
+    /// <summary>A credit note (type 381 and its kin): money comes back, so the document keeps its amounts negative.</summary>
+    public bool IsCreditNote => (TypeCode ?? string.Empty).Contains("Credit", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>What is still to be paid (gross minus prepayments).</summary>
     public decimal? DueAmount { get; init; }
     public DateTime? DueDate { get; init; }

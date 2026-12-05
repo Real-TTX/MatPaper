@@ -20,9 +20,11 @@ public class IndexModel : PageModel
     private readonly IStringLocalizer<SharedResource> _l;
     private readonly Fmt _fmt;
     private readonly BarcodeOptions _barcodes;
+    private readonly DocumentExporter _exporter;
 
-    public IndexModel(AppDbContext db, CurrentUser currentUser, IStringLocalizer<SharedResource> l, Fmt fmt, AppConfig config)
+    public IndexModel(AppDbContext db, CurrentUser currentUser, IStringLocalizer<SharedResource> l, Fmt fmt, AppConfig config, DocumentExporter exporter)
     {
+        _exporter = exporter;
         _db = db;
         _currentUser = currentUser;
         _l = l;
@@ -76,6 +78,10 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)]
     public long? AsnTo { get; set; }
 
+    /// <summary>Amount: all | with | without.</summary>
+    [BindProperty(SupportsGet = true)]
+    public string Amount { get; set; } = "all";
+
     [BindProperty(SupportsGet = true)]
     public int PageNumber { get; set; } = 1;
 
@@ -111,6 +117,33 @@ public class IndexModel : PageModel
 
     /// <summary>True while the list shows the bin instead of the archive.</summary>
     public bool ShowingDeleted => string.Equals(Review, "deleted", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The sums of everything the filter finds (one row per currency).</summary>
+    public DocumentTotals Totals { get; private set; } = DocumentTotals.Empty;
+
+    /// <summary>The address of the export of the current filter.</summary>
+    public string ExportUrl(string format)
+        => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(FilterUrl.Without(Request, "handler", "format"), new Dictionary<string, string?> { ["handler"] = "Export", ["format"] = format });
+
+    /// <summary>The filter the page shows, as the shared record.</summary>
+    private DocumentFilter Filter => new()
+    {
+        Search = Search,
+        CorrespondentIds = CorrespondentIds,
+        DocumentTypeIds = DocumentTypeIds,
+        TagIds = TagIds,
+        ProjectIds = ProjectIds,
+        StorageLocationIds = StorageLocationIds,
+        DateFrom = DateFrom,
+        DateTo = DateTo,
+        Scope = Scope,
+        Review = Review,
+        Asn = Asn,
+        AsnFrom = AsnFrom,
+        AsnTo = AsnTo,
+        Amount = Amount,
+        Sort = Sort,
+    };
 
     /// <summary>
     /// Undoes a soft delete. The file was left in its storage location, so the document is
@@ -152,6 +185,40 @@ public class IndexModel : PageModel
         return RedirectToPage(new { Review });
     }
 
+    /// <summary>
+    /// The documents of the current filter as a ZIP: the files (with the XML of e-invoices) and a table of them (<c>format=zip</c>), or the
+    /// table alone (<c>format=csv</c>). Everything the filter finds, not just the page on screen.
+    /// </summary>
+    public async Task<IActionResult> OnGetExportAsync(string? format, CancellationToken ct)
+    {
+        var filtered = DocumentQuery.Where(_db.Documents.AsNoTracking().AccessibleTo(_currentUser), Filter, _currentUser.UserId, _barcodes);
+        var sorted = DocumentQuery.Sort(filtered, Filter with { Sort = Sort == "added" ? "oldest" : Sort }, _barcodes);
+        var csvOnly = string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase);
+
+        var count = await filtered.CountAsync(ct);
+        if (count == 0)
+        {
+            this.Notify(_l["No documents match your criteria."].Value, NoticeKind.Warn);
+            return Redirect(FilterUrl.Without(Request, "handler", "format"));
+        }
+
+        if (!csvOnly && count > DocumentExporter.MaxDocuments)
+        {
+            this.Notify(_l["At most {0} documents fit in one export; narrow the filter (for example to one year).", DocumentExporter.MaxDocuments].Value, NoticeKind.Warn);
+            return Redirect(FilterUrl.Without(Request, "handler", "format"));
+        }
+
+        var name = "MatPaper-" + _fmt.ToLocal(DateTime.UtcNow).ToString("yyyy-MM-dd-HHmm", global::System.Globalization.CultureInfo.InvariantCulture);
+        if (csvOnly)
+        {
+            var table = await _exporter.WriteCsvAsync(sorted, ct);
+            return File(table, "text/csv; charset=utf-8", name + ".csv");
+        }
+
+        var zip = await _exporter.WriteZipAsync(sorted, ct);
+        return File(zip, "application/zip", name + ".zip");
+    }
+
     public async Task OnGetAsync()
     {
         ViewData["Breadcrumb"] = "Documents";
@@ -159,133 +226,19 @@ public class IndexModel : PageModel
         ResolveView();
         await LoadFilterOptionsAsync();
 
-        IQueryable<Document> query = _db.Documents
-            .AsNoTracking()
+        var filter = Filter;
+        var filtered = DocumentQuery.Where(_db.Documents.AsNoTracking().AccessibleTo(_currentUser), filter, _currentUser.UserId, _barcodes);
+
+        // the sums of the whole filter, not just of this page (the bin has none: it is not money anyone owes)
+        Totals = ShowingDeleted ? DocumentTotals.Empty : await DocumentQuery.TotalsAsync(filtered, HttpContext.RequestAborted);
+
+        var query = DocumentQuery.Sort(filtered, filter, _barcodes)
             .Include(d => d.Correspondent)
             .Include(d => d.DocumentType)
             .Include(d => d.Project)
-            .Include(d => d.DocumentTags).ThenInclude(dt => dt.Tag)
-            .AccessibleTo(_currentUser);
+            .Include(d => d.DocumentTags).ThenInclude(dt => dt.Tag);
 
-        // The bin is the one view that looks past the soft delete.
-        query = ShowingDeleted
-            ? query.Where(d => d.UpdateState == UpdateState.Deleted)
-            : query.Where(d => d.UpdateState != UpdateState.Deleted);
-
-        var userId = _currentUser.UserId;
-        query = Scope switch
-        {
-            "mine" => query.Where(d => d.OwnerId == userId),
-            "shared" => query.Where(d => d.OwnerId != userId
-                && d.Shares.Any(s => s.UserId == userId && s.UpdateState != UpdateState.Deleted)),
-            "common" => query.Where(d => d.IsCommon),
-            _ => query,
-        };
-
-        query = Review switch
-        {
-            "pending" => query.Where(d => d.ReviewState == ReviewState.Pending),
-            "reviewed" => query.Where(d => d.ReviewState == ReviewState.Reviewed),
-            "ignored" => query.Where(d => d.ReviewState == ReviewState.Ignored),
-            "deleted" => query,
-            // The archive: no ignored files and nothing a storage search merely found.
-            _ => query.InArchive(),
-        };
-
-        if (!string.IsNullOrWhiteSpace(Search))
-        {
-            var term = Search.Trim();
-
-            // a number (ASN 00017, asn17, or just 17) is looked up as an archive number as well as in the text
-            var asn = !AsnEnabled ? null : _barcodes.ParseAsn(term) ?? (long.TryParse(term, out var plain) && plain > 0 ? plain : (long?)null);
-            query = asn is long wanted
-                ? query.Where(d => d.ArchiveSerialNumber == wanted
-                    || (d.SearchVector != null && d.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("german", term))))
-                : query.Where(d =>
-                    d.SearchVector != null &&
-                    d.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("german", term)));
-        }
-
-        if (AsnEnabled)
-        {
-            query = Asn switch
-            {
-                "with" => query.Where(d => d.ArchiveSerialNumber != null),
-                "without" => query.Where(d => d.ArchiveSerialNumber == null),
-                _ => query,
-            };
-
-            if (AsnFrom is long from)
-            {
-                query = query.Where(d => d.ArchiveSerialNumber >= from);
-            }
-
-            if (AsnTo is long upTo)
-            {
-                query = query.Where(d => d.ArchiveSerialNumber <= upTo);
-            }
-        }
-
-        // An id of 0 means "none": documents without a value in that field.
-        if (CorrespondentIds.Length > 0)
-        {
-            var withNone = CorrespondentIds.Contains(0);
-            query = query.Where(d => (withNone && d.CorrespondentId == null)
-                || (d.CorrespondentId.HasValue && CorrespondentIds.Contains(d.CorrespondentId.Value)));
-        }
-
-        if (DocumentTypeIds.Length > 0)
-        {
-            var withNone = DocumentTypeIds.Contains(0);
-            query = query.Where(d => (withNone && d.DocumentTypeId == null)
-                || (d.DocumentTypeId.HasValue && DocumentTypeIds.Contains(d.DocumentTypeId.Value)));
-        }
-
-        if (ProjectIds.Length > 0)
-        {
-            var withNone = ProjectIds.Contains(0);
-            query = query.Where(d => (withNone && d.ProjectId == null)
-                || (d.ProjectId.HasValue && ProjectIds.Contains(d.ProjectId.Value)));
-        }
-
-        if (StorageLocationIds.Length > 0)
-        {
-            query = query.Where(d => d.StorageLocationId.HasValue && StorageLocationIds.Contains(d.StorageLocationId.Value));
-        }
-
-        if (TagIds.Length > 0)
-        {
-            var withNone = TagIds.Contains(0);
-            query = query.Where(d => (withNone && !d.DocumentTags.Any())
-                || d.DocumentTags.Any(dt => TagIds.Contains(dt.TagId)));
-        }
-
-        if (DateFrom.HasValue)
-        {
-            var from = DateTime.SpecifyKind(DateFrom.Value.Date, DateTimeKind.Utc);
-            query = query.Where(d => (d.DocumentDate ?? d.CreateDate) >= from);
-        }
-
-        if (DateTo.HasValue)
-        {
-            var to = DateTime.SpecifyKind(DateTo.Value.Date.AddDays(1), DateTimeKind.Utc);
-            query = query.Where(d => (d.DocumentDate ?? d.CreateDate) < to);
-        }
-
-        query = Sort switch
-        {
-            // "added" (the default) keeps freshly imported documents on top even when
-            // their document date is years old.
-            "newest" => query.OrderByDescending(d => d.DocumentDate ?? d.CreateDate).ThenByDescending(d => d.Id),
-            "oldest" => query.OrderBy(d => d.DocumentDate ?? d.CreateDate).ThenBy(d => d.Id),
-            "title" => query.OrderBy(d => d.Title).ThenBy(d => d.Id),
-            // the papers in the order of their numbers; documents without one at the end
-            "asn" when AsnEnabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenBy(d => d.ArchiveSerialNumber).ThenBy(d => d.Id),
-            "asn_desc" when AsnEnabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenByDescending(d => d.ArchiveSerialNumber).ThenByDescending(d => d.Id),
-            _ => query.OrderByDescending(d => d.CreateDate).ThenByDescending(d => d.Id),
-        };
-
-        TotalCount = await query.CountAsync();
+        TotalCount = ShowingDeleted ? await query.CountAsync() : Totals.Count;
         TotalPages = TotalCount == 0 ? 1 : (int)Math.Ceiling(TotalCount / (double)PageSize);
 
         if (PageNumber < 1)
@@ -357,6 +310,11 @@ public class IndexModel : PageModel
         if (AsnEnabled && AsnTo is long toNumber)
         {
             chips.Add(new FilterChip($"{_l["Archive number to"]}: {toNumber}", FilterUrl.Without(req, "AsnTo")));
+        }
+
+        if (Amount is "with" or "without")
+        {
+            chips.Add(new FilterChip($"{_l["Amount"]}: {(Amount == "with" ? _l["With an amount"].Value : _l["Without an amount"].Value)}", FilterUrl.Without(req, "Amount")));
         }
 
         var reviewLabel = Review switch

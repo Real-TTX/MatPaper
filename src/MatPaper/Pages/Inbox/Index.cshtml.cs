@@ -141,7 +141,10 @@ public class IndexModel : PageModel
         long FileSize,
         DateTime? FileModifiedUtc,
         string? OwnerName,
-        long? ArchiveSerialNumber);
+        long? ArchiveSerialNumber,
+        bool IsEInvoice,
+        decimal? GrossAmount,
+        string? Currency);
 
     public record LocationOption(long Id, string Name, bool IsDefault);
 
@@ -683,7 +686,10 @@ public class IndexModel : PageModel
                 d.FileSize,
                 d.FileModifiedUtc,
                 d.Owner != null ? d.Owner.DisplayName : null,
-                d.ArchiveSerialNumber))
+                d.ArchiveSerialNumber,
+                d.IsEInvoice,
+                d.GrossAmount,
+                d.Currency))
             .ToListAsync(ct);
 
         await TakeOverExactCorrespondentsAsync(ct);

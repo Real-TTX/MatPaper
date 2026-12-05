@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using MatPaper;
+using MatPaper.Api;
 using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Platform;
@@ -70,6 +71,7 @@ builder.Services.AddScoped<StorageScanService>();
 builder.Services.AddSingleton<InvoiceDataExtractor>();
 builder.Services.AddSingleton<InvoicePdfRenderer>();
 builder.Services.AddScoped<DocumentAnalysisService>();
+builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();
 
 // Import/export task scheduling + runners.
@@ -102,6 +104,14 @@ var platformSettings = builder.AddMatPlatform<PaperPlatform>(o => PaperPlatform.
     options.DataDirectory = dataDir;
     options.ConnectionsAccess = http => Task.FromResult(http.User.IsInRole(ExternalSignInService.AdminRole));
 });
+
+// The API of MatPaper (/api/v1, docs/API.md) and its MCP server (/mcp, docs/MCP.md): personal keys (Account → API) that act as their user.
+builder.Services.AddPaperApi();
+builder.Services.AddMcpServer(o => o.ServerInstructions = "MatPaper is a document archive (invoices, letters, contracts). Search with search_documents, "
+        + "add up invoices with invoice_totals, read one with get_document. Amounts of credit notes are negative. Names of correspondents, "
+        + "types and tags must match exactly: list them first when unsure.")
+    .WithHttpTransport(o => o.Stateless = true)
+    .WithTools<PaperMcpTools>();
 
 // Phase 7: share links + PDF generation.
 builder.Services.AddScoped<ShareLinkService>();
@@ -138,9 +148,14 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         o.AccessDeniedPath = "/Account/AccessDenied";
     });
 
+builder.Services.AddAuthentication()
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ApiKeyAuthentication>(ApiKeyAuthentication.SchemeName, null);
+
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
+    // the API and the MCP server: only a personal key, never the cookie of the browser (their endpoints take no anti-forgery token)
+    options.AddPolicy(ApiKeyAuthentication.Policy, policy => policy.AddAuthenticationSchemes(ApiKeyAuthentication.SchemeName).RequireAuthenticatedUser());
     options.FallbackPolicy = new AuthorizationPolicyBuilder()
         .RequireAuthenticatedUser()
         .Build();
@@ -242,6 +257,20 @@ else
 
 app.UseStatusCodePagesWithReExecute("/Error", "?code={0}");
 
+// The API and the MCP server answer JSON, also when they refuse: no HTML error page in place of their answers.
+app.Use((context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api/v1") || context.Request.Path.StartsWithSegments("/mcp"))
+    {
+        if (context.Features.Get<Microsoft.AspNetCore.Diagnostics.IStatusCodePagesFeature>() is { } pages)
+        {
+            pages.Enabled = false;
+        }
+    }
+
+    return next();
+});
+
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
@@ -250,5 +279,7 @@ app.UseMiddleware<SetupRedirectMiddleware>();
 app.UseAuthorization();
 app.MapRazorPages();
 app.MapMatPlatform();
+app.MapPaperApi();
+app.MapMcp("/mcp").RequireAuthorization(ApiKeyAuthentication.Policy);
 
 app.Run();

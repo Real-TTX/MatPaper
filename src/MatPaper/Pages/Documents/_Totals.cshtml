@@ -1,0 +1,37 @@
+@model MatPaper.Services.DocumentTotals
+@* The sums of everything the filter finds (not just this page), one group per currency. Shown when at least one document has an amount;
+   how many have none is said next to it, with a link to them, so a sum is never taken for complete when it is not. *@
+@if (Model.WithAmount > 0)
+{
+    var withoutUrl = MatPaper.Services.FilterUrl.Without(Context.Request, "Amount");
+    withoutUrl = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(withoutUrl, "Amount", "without");
+    <section class="mp-totals" aria-label='@L["Totals"]'>
+        @foreach (var c in Model.Currencies)
+        {
+            <div class="mp-totals__group">
+                <div class="mat-stat">
+                    <span class="mat-stat__label">@L["Total (gross)"]@(Model.Currencies.Count > 1 ? " · " + (c.Currency ?? "—") : "")</span>
+                    <span class="mat-stat__value mp-totals__value">@Fmt.Money(c.Gross, c.Currency)</span>
+                </div>
+                @if (c.NetComplete)
+                {
+                    <div class="mat-stat">
+                        <span class="mat-stat__label">@L["Net"]</span>
+                        <span class="mat-stat__value mp-totals__value mp-totals__value--minor">@Fmt.Money(c.Net, c.Currency)</span>
+                    </div>
+                    <div class="mat-stat">
+                        <span class="mat-stat__label">@L["VAT"]</span>
+                        <span class="mat-stat__value mp-totals__value mp-totals__value--minor">@Fmt.Money(c.Tax, c.Currency)</span>
+                    </div>
+                }
+            </div>
+        }
+        <p class="mp-totals__note mat-muted">
+            @L["{0} of {1} documents with an amount", Model.WithAmount, Model.Count]
+            @if (Model.WithoutAmount > 0)
+            {
+                <text> · </text><a href="@withoutUrl">@L["Show the {0} without an amount", Model.WithoutAmount]</a>
+            }
+        </p>
+    </section>
+}

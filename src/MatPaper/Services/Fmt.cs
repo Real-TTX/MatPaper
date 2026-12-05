@@ -126,4 +126,8 @@ public sealed class Fmt
 
     /// <summary>Counts with a thousands separator: 1.234</summary>
     public string Count(long value) => value.ToString("N0", Culture);
+
+    /// <summary>1.234,56 € — or 1.234,56 USD for another currency, the bare number without one; the placeholder when there is no amount.</summary>
+    public string Money(decimal? amount, string? currency, string empty = "—")
+        => amount is null ? empty : Services.Money.Format(amount.Value, currency, Culture);
 }

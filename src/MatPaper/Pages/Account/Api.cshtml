@@ -1,0 +1,107 @@
+@page
+@model MatPaper.Pages.Account.ApiModel
+@{
+    // Account pages default to the sign-in layout; this one belongs in the app shell.
+    Layout = "_Layout";
+    ViewData["Breadcrumb"] = L["API"].Value;
+    ViewData["BreadcrumbLiteral"] = true;
+    ViewData["Width"] = "narrow";
+}
+
+<div class="mat-stack">
+    <partial name="_AccountTabs" model='"api"' />
+
+    @if (Model.NewKey is { } key)
+    {
+        <div class="mat-alert mat-alert--success" role="status">
+            <div class="mat-stack">
+                <strong>@L["Your new key, shown only this once:"]</strong>
+                <div class="mat-row mp-newkey">
+                    <code id="mp-newkey" class="mat-mono mp-newkey__value">@key</code>
+                    <mp-button variant="secondary" size="sm" type="button" icon="copy" data-copy="#mp-newkey">@L["Copy"]</mp-button>
+                </div>
+                <span>@L["Keep it like a password. MatPaper only keeps a fingerprint of it: a lost key cannot be shown again, only replaced."]</span>
+            </div>
+        </div>
+    }
+
+    <form method="post" asp-page-handler="Create" class="mat-form" novalidate>
+        <partial name="_ValidationSummary" />
+        <div class="mat-card">
+            <div class="mat-card__head">
+                <mp-icon name="key" />
+                <h2 class="mat-card__title">@L["New key"]</h2>
+            </div>
+            <div class="mat-card__body mat-stack">
+                <p class="mat-hint">@L["A key lets a program (MatBill, a script, an AI assistant) use MatPaper in your name: it sees exactly what you see. Without \"may write\" it only reads."]</p>
+                <div class="mat-form__grid">
+                    <mp-field asp-for="Name" label='@L["Name"]' placeholder='@L["e.g. MatBill or Claude"]' maxlength="100" autocomplete="off" />
+                    <mp-field asp-for="CanWrite" kind="switch" label='@L["May write (set amounts and tags, add documents)"]' />
+                </div>
+            </div>
+        </div>
+        <mp-button-row>
+            <mp-button variant="primary" icon="plus">@L["Make a key"]</mp-button>
+        </mp-button-row>
+    </form>
+
+    <mp-table item-count="Model.Keys.Count" empty-text='@L["No keys yet."]' caption='@L["Your keys"]'>
+        <thead>
+            <tr>
+                <th scope="col">@L["Name"]</th>
+                <th scope="col" class="mat-hide-sm">@L["Key"]</th>
+                <th scope="col">@L["Rights"]</th>
+                <th scope="col" class="mat-hide-sm">@L["Last used"]</th>
+                <th scope="col"><span class="mat-sr-only">@L["Actions"]</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var k in Model.Keys)
+            {
+                <tr class="@(k.Revoked is null ? null : "mp-row--deleted")">
+                    <td>
+                        <div class="mat-table__name">
+                            <span>
+                                <strong>@k.Name</strong>
+                                @if (k.Revoked is not null)
+                                {
+                                    <span class="mat-pill mat-pill--warn">@L["Revoked"]</span>
+                                }
+                            </span>
+                        </div>
+                    </td>
+                    <td class="mat-hide-sm mat-mono">@(k.Prefix)…</td>
+                    <td>
+                        <span class="@(k.CanWrite ? "mat-pill mat-pill--accent" : "mat-pill mat-pill--plain")">@(k.CanWrite ? L["Reads and writes"] : L["Reads"])</span>
+                    </td>
+                    <td class="mat-hide-sm">@(k.LastUsed is null ? L["never"].Value : Fmt.DateTime(k.LastUsed))</td>
+                    <td class="mat-table__cell-actions">
+                        <div class="mat-table__actions">
+                            @if (k.Revoked is null)
+                            {
+                                <form method="post" asp-page-handler="Revoke" class="mp-contents">
+                                    <input type="hidden" name="id" value="@k.Id" />
+                                    <mp-icon-button icon="trash" label='@L["Revoke"]' type="submit"
+                                                    confirm='@L["Revoke the key \"{0}\"? Programs that use it lose their access at once.", k.Name]' confirm-ok='@L["Revoke"]' />
+                                </form>
+                            }
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </mp-table>
+
+    <div class="mat-card">
+        <div class="mat-card__head">
+            <mp-icon name="code" />
+            <h2 class="mat-card__title">@L["How to use it"]</h2>
+        </div>
+        <div class="mat-card__body mat-stack">
+            <p>@L["The API answers at {0}; its description is {1}.", Model.BaseUrl + "/api/v1", Model.BaseUrl + "/api/v1/openapi.json"]</p>
+            <pre class="mat-code mp-code-wrap">curl -H "Authorization: Bearer mp_…" "@(Model.BaseUrl)/api/v1/documents?tag=Finanzamt&amp;from=2025-01-01&amp;to=2025-12-31"</pre>
+            <p>@L["An AI assistant connects to the MCP server at {0} with the same key, for example in Claude Code:", Model.BaseUrl + "/mcp"]</p>
+            <pre class="mat-code mp-code-wrap">claude mcp add --transport http matpaper @(Model.BaseUrl)/mcp --header "Authorization: Bearer mp_…"</pre>
+        </div>
+    </div>
+</div>

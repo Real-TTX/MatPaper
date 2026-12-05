@@ -28,6 +28,7 @@ public class AppDbContext : DbContext
     public DbSet<TaskRun> TaskRuns => Set<TaskRun>();
     public DbSet<ShareLink> ShareLinks => Set<ShareLink>();
     public DbSet<Connection> Connections => Set<Connection>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -53,6 +54,18 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<TaskRun>().ToTable("TaskRun");
         modelBuilder.Entity<ShareLink>().ToTable("ShareLink");
         modelBuilder.Entity<Connection>().ToTable("Connection");
+        modelBuilder.Entity<ApiKey>().ToTable("ApiKey");
+
+        // A key is looked up by its prefix, then its hash is compared.
+        modelBuilder.Entity<ApiKey>(entity =>
+        {
+            entity.HasIndex(k => k.KeyPrefix).IsUnique();
+            entity.HasIndex(k => k.UserId);
+            entity.Property(k => k.Name).HasMaxLength(100);
+            entity.Property(k => k.KeyPrefix).HasMaxLength(20);
+            entity.Property(k => k.KeyHash).HasMaxLength(64);
+            entity.HasOne(k => k.User).WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.Entity<User>()
             .HasIndex(u => u.Username)

@@ -42,6 +42,9 @@
     <!-- The Mat platform contract (MatPlatform/, a copy of MatDesign src/MatPlatform): MatIdentity's tokens and sign-in -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
+    <!-- The API (/api/v1, docs/API.md): its OpenAPI description; the MCP server (/mcp, docs/MCP.md) -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
   </ItemGroup>
 
 </Project>

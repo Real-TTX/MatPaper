@@ -409,3 +409,17 @@ html.mp-has-scanner, html.mp-has-scanner body { background: black; }
 .mp-browse__pick { flex: 1 1 auto; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .mp-browse__pick:hover { color: var(--mat-accent-text); text-decoration: underline; }
 .mp-browse__pick:focus-visible { outline: none; border-radius: var(--mat-radius-xs); box-shadow: var(--mat-focus-ring); }
+
+/* ---- Amounts: the column of the document list and the sums above it (Documents/_Totals) ---- */
+.mp-doc-table .mp-cell-amount { text-align: right; white-space: nowrap; }
+.mp-totals { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--mat-space-3) var(--mat-space-6); padding: var(--mat-space-3) var(--mat-space-4); border: 1px solid var(--mat-border); border-radius: var(--mat-radius); background: var(--mat-surface); }
+.mp-totals__group { display: flex; flex-wrap: wrap; gap: var(--mat-space-3) var(--mat-space-5); }
+.mp-totals__value { font-size: var(--mat-fs-xl); }
+.mp-totals__value--minor { font-size: var(--mat-fs-lg); font-weight: 600; color: var(--mat-text-muted); }
+.mp-totals__note { margin: 0 0 0 auto; font-size: var(--mat-fs-sm); }
+@media (max-width: 720px) { .mp-totals__note { margin-left: 0; flex-basis: 100%; } }
+
+/* ---- Account → API: the new key, shown once ---- */
+.mp-newkey { flex-wrap: wrap; gap: var(--mat-space-2); align-items: center; }
+.mp-newkey__value { padding: var(--mat-space-1) var(--mat-space-2); border-radius: var(--mat-radius-sm); background: var(--mat-surface); overflow-wrap: anywhere; user-select: all; }
+.mp-code-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }

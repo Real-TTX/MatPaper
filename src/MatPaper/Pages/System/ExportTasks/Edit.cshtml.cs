@@ -8,18 +8,17 @@ using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.System.ExportTasks;
 
+/// <summary>The editor of an export rule or a backup. Checks, saving and the actions live in <see cref="ExportTaskService"/> (shared with the API).</summary>
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    private readonly TaskTriggerQueue _triggers;
-    private readonly CurrentUser _currentUser;
+    private readonly ExportTaskService _tasks;
     private readonly IStringLocalizer<SharedResource> _l;
 
-    public EditModel(AppDbContext db, TaskTriggerQueue triggers, CurrentUser currentUser, IStringLocalizer<SharedResource> l)
+    public EditModel(AppDbContext db, ExportTaskService tasks, IStringLocalizer<SharedResource> l)
     {
         _db = db;
-        _triggers = triggers;
-        _currentUser = currentUser;
+        _tasks = tasks;
         _l = l;
     }
 
@@ -71,28 +70,10 @@ public class EditModel : PageModel
         TagOptions = Items((await _db.Tags.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
     }
 
-    public class InputModel
+
+    /// <summary>The fields of the editor (<see cref="ExportTaskForm"/>, shared with the API).</summary>
+    public class InputModel : ExportTaskForm
     {
-        public string Name { get; set; } = string.Empty;
-        public ExportTaskType Type { get; set; } = ExportTaskType.Export;
-        public bool IsEnabled { get; set; } = true;
-        public string? CronExpression { get; set; }
-
-        // BackupSettings
-        public string TargetPath { get; set; } = string.Empty;
-        public bool IncludeConfig { get; set; } = true;
-        public bool IncludeDocuments { get; set; }
-        public int Retention { get; set; } = 7;
-
-        // DocumentExportSettings
-        public long? CorrespondentId { get; set; }
-        public long? DocumentTypeId { get; set; }
-        public long? ProjectId { get; set; }
-        public long? OwnerUserId { get; set; }
-        public long? SourceLocationId { get; set; }
-        public string? SourceFolder { get; set; }
-        public long? TargetLocationId { get; set; }
-        public string PathTemplate { get; set; } = "{Year}/{Title}{Ext}";
     }
 
     public async Task<IActionResult> OnGetAsync()
@@ -101,37 +82,14 @@ public class EditModel : PageModel
 
         if (IsEdit)
         {
-            var entity = await _db.ExportTasks
-                .AsNoTracking()
-                .FirstOrDefaultAsync(t => t.Id == Id && t.UpdateState != UpdateState.Deleted);
+            var entity = await _tasks.FindAsync(Id);
             if (entity == null)
             {
                 return NotFound();
             }
 
-            var settings = TaskSettingsJson.Read<BackupSettings>(entity.SettingsJson);
-            var export = TaskSettingsJson.Read<DocumentExportSettings>(entity.SettingsJson);
-
-            Input = new InputModel
-            {
-                Name = entity.Name,
-                Type = entity.Type,
-                IsEnabled = entity.IsEnabled,
-                CronExpression = entity.CronExpression,
-                TargetPath = settings.TargetPath,
-                IncludeConfig = settings.IncludeConfig,
-                IncludeDocuments = settings.IncludeDocuments,
-                Retention = settings.Retention,
-                CorrespondentId = export.CorrespondentId,
-                DocumentTypeId = export.DocumentTypeId,
-                ProjectId = export.ProjectId,
-                OwnerUserId = export.OwnerUserId,
-                SourceLocationId = export.SourceLocationId,
-                SourceFolder = export.SourceFolder,
-                TargetLocationId = export.TargetLocationId,
-                PathTemplate = string.IsNullOrWhiteSpace(export.PathTemplate) ? "{Year}/{Title}{Ext}" : export.PathTemplate
-            };
-            TagIds = export.TagIds.ToArray();
+            Input = new InputModel();
+            TagIds = ExportTaskService.Load(entity, Input);
         }
 
         await LoadOptionsAsync();
@@ -143,109 +101,23 @@ public class EditModel : PageModel
     {
         SetBreadcrumb();
 
-        var name = Input.Name?.Trim() ?? string.Empty;
-        var targetPath = Input.TargetPath?.Trim() ?? string.Empty;
-        var cron = string.IsNullOrWhiteSpace(Input.CronExpression) ? null : Input.CronExpression.Trim();
-
-        if (string.IsNullOrWhiteSpace(name))
+        var result = await _tasks.SaveAsync(Id, Input, TagIds);
+        if (result.NotFound)
         {
-            ModelState.AddModelError("Input.Name", _l["Name is required."]);
-        }
-        var isExport = Input.Type == ExportTaskType.Export;
-        if (isExport)
-        {
-            if (Input.TargetLocationId is null)
-            {
-                ModelState.AddModelError("Input.TargetLocationId", _l["A rule needs a target location."]);
-            }
-            else if (Input.TargetLocationId == Input.SourceLocationId)
-            {
-                ModelState.AddModelError("Input.TargetLocationId", _l["Choose a different target: the copies would land in the location the documents come from."]);
-            }
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(targetPath))
-            {
-                ModelState.AddModelError("Input.TargetPath", _l["Target path is required."]);
-            }
-            if (Input.Retention < 1)
-            {
-                ModelState.AddModelError("Input.Retention", _l["Retention must be at least 1."]);
-            }
-        }
-        if (!CronSchedule.IsValid(Input.CronExpression))
-        {
-            ModelState.AddModelError("Input.CronExpression", _l["The schedule is not a valid cron expression."]);
+            return NotFound();
         }
 
-        if (!ModelState.IsValid)
+        if (result.Entity is null)
         {
+            foreach (var (field, message) in result.Errors)
+            {
+                ModelState.AddModelError("Input." + field, message);
+            }
+
             await LoadOptionsAsync();
             await LoadRunsAsync();
             return Page();
         }
-
-        var settingsJson = isExport
-            ? TaskSettingsJson.Write(new DocumentExportSettings
-            {
-                TagIds = TagIds.Distinct().ToList(),
-                CorrespondentId = Input.CorrespondentId,
-                DocumentTypeId = Input.DocumentTypeId,
-                ProjectId = Input.ProjectId,
-                OwnerUserId = Input.OwnerUserId,
-                SourceLocationId = Input.SourceLocationId,
-                SourceFolder = string.IsNullOrWhiteSpace(Input.SourceFolder) ? null : Input.SourceFolder.Trim(),
-                TargetLocationId = Input.TargetLocationId,
-                PathTemplate = string.IsNullOrWhiteSpace(Input.PathTemplate) ? "{Year}/{Title}{Ext}" : Input.PathTemplate.Trim()
-            })
-            : TaskSettingsJson.Write(new BackupSettings
-            {
-                TargetPath = targetPath,
-                IncludeConfig = Input.IncludeConfig,
-                IncludeDocuments = Input.IncludeDocuments,
-                Retention = Input.Retention
-            });
-
-        var now = DateTime.UtcNow;
-
-        if (IsEdit)
-        {
-            var existing = await _db.ExportTasks
-                .FirstOrDefaultAsync(t => t.Id == Id && t.UpdateState != UpdateState.Deleted);
-            if (existing == null)
-            {
-                return NotFound();
-            }
-
-            existing.Name = name;
-            existing.Type = Input.Type;
-            existing.IsEnabled = Input.IsEnabled;
-            existing.CronExpression = cron;
-            existing.SettingsJson = settingsJson;
-            existing.UpdateState = UpdateState.Updated;
-            existing.UpdateDate = now;
-            existing.UpdateUserId = _currentUser.UserId;
-        }
-        else
-        {
-            var entity = new ExportTask
-            {
-                Name = name,
-                Type = Input.Type,
-                IsEnabled = Input.IsEnabled,
-                CronExpression = cron,
-                SettingsJson = settingsJson,
-                UpdateState = UpdateState.Created,
-                CreateDate = now,
-                CreateUserId = _currentUser.UserId,
-                UpdateDate = now,
-                UpdateUserId = _currentUser.UserId
-            };
-            _db.ExportTasks.Add(entity);
-        }
-
-        await _db.SaveChangesAsync();
 
         return IsEdit ? RedirectToPage("Details", new { id = Id }) : RedirectToPage("Index");
     }
@@ -257,17 +129,13 @@ public class EditModel : PageModel
             return RedirectToPage("Index");
         }
 
-        var entity = await _db.ExportTasks
-            .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.Id == Id && t.UpdateState != UpdateState.Deleted);
-        if (entity == null)
+        var entity = await _tasks.FindAsync(Id);
+        if (entity == null || await _tasks.RunAsync(Id) == TaskActionOutcome.NotFound)
         {
             return NotFound();
         }
 
-        _triggers.Enqueue(TaskRunKind.Export, Id);
         this.Notify(_l["Export task \"{0}\" queued to run now.", entity.Name].Value);
-
         return RedirectToPage("Details", new { id = Id });
     }
 
@@ -278,18 +146,10 @@ public class EditModel : PageModel
             return RedirectToPage("Index");
         }
 
-        var entity = await _db.ExportTasks
-            .FirstOrDefaultAsync(t => t.Id == Id && t.UpdateState != UpdateState.Deleted);
-        if (entity == null)
+        if (!await _tasks.DeleteAsync(Id))
         {
             return NotFound();
         }
-
-        entity.UpdateState = UpdateState.Deleted;
-        entity.UpdateDate = DateTime.UtcNow;
-        entity.UpdateUserId = _currentUser.UserId;
-
-        await _db.SaveChangesAsync();
 
         return RedirectToPage("Index");
     }

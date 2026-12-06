@@ -95,6 +95,7 @@ public static class PaperApi
 
     public static IServiceCollection AddPaperApi(this IServiceCollection services)
     {
+        services.AddTaskApi();
         services.AddScoped<DocumentApiService>();
         services.AddScoped<DeviceSignInService>();
         services.AddScoped<NameApiService>();
@@ -182,9 +183,11 @@ public static class PaperApi
             .DisableAntiforgery()
             .AddEndpointFilter(Refusals);
 
+        api.MapTaskApi();
+
         api.MapGet("/me", (CurrentUser user, DocumentApiService documents) => new MeAnswer(
                 user.UserId ?? 0, user.Username ?? string.Empty, user.DisplayName ?? string.Empty, user.Role ?? string.Empty, user.IsAdmin,
-                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty, MeAnswer.AllFeatures, documents.ArchiveNumbers()))
+                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty, TaskApi.Features(user, MeAnswer.AllFeatures), documents.ArchiveNumbers()))
             .WithSummary("Who the key belongs to, whether it may write, whether archive numbers are on, and what this MatPaper can do (features).");
 
         api.MapGet("/documents", async ([AsParameters] FilterQuery query, DocumentApiService documents, CancellationToken ct, int page = 1, int pageSize = 50) =>

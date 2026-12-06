@@ -47,6 +47,15 @@ public sealed record DocumentFilter
     public string Sort { get; init; } = "added";
 
     public bool ShowingDeleted => string.Equals(Review, "deleted", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The inbox and the ignored documents as the inbox page scopes them (<see cref="DocumentAccess.InInboxOf"/>, <see cref="DocumentAccess.IgnoredOf"/>: own
+    /// and common ones) instead of everything the person may see; the API's <c>view=web</c>. The caller applies it (it knows whether the person is an administrator).
+    /// </summary>
+    public bool InboxScope { get; init; }
+
+    /// <summary>With <see cref="InboxScope"/>: an administrator works through every owner's inbox.</summary>
+    public bool AllOwners { get; init; }
 }
 
 /// <summary>The sums of the documents of a filter, one row per currency (documents without an amount are counted, not summed).</summary>

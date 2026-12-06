@@ -555,6 +555,30 @@ namespace MatPaper.Migrations
                     b.ToTable("DocumentTag", (string)null);
                 });
 
+            modelBuilder.Entity("MatPaper.Data.DocumentTombstone", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("Date")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("DocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Date");
+
+                    b.ToTable("DocumentTombstone", (string)null);
+                });
+
             modelBuilder.Entity("MatPaper.Data.DocumentType", b =>
                 {
                     b.Property<long>("Id")
@@ -1394,6 +1418,15 @@ namespace MatPaper.Migrations
                     b.Navigation("Document");
 
                     b.Navigation("Tag");
+                });
+
+            modelBuilder.Entity("MatPaper.Data.DocumentTombstone", b =>
+                {
+                    b.HasOne("MatPaper.Data.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MatPaper.Data.Project", b =>

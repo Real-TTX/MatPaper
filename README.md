@@ -459,8 +459,10 @@ person sees.
 
 - **`/api/v1`** ([docs/API.md](docs/API.md), OpenAPI at `/api/v1/openapi.json`): documents with their invoice data and the filters of
   the document list (correspondents, types, tags and projects also **by name**), sums per currency, the export as ZIP or CSV, the file
-  and the XML of a document, changing amounts and tags, adding documents; the master data. The document also describes how a program
-  keeps a copy in step (what MatBill does with the expenses tagged *Finanzamt*).
+  and the XML of a document, changing amounts and tags, adding documents; the master data. For a full client (ThixPaper) also the lists
+  as the browser shows them and what left them, the inbox (confirm into a location, ignore, analyse, suggestions), delete and block, the
+  bin, the names with all their fields, public links and the archive numbers – always with the rules of the pages. The document also
+  describes how a program keeps a copy in step (what MatBill does with the expenses tagged *Finanzamt*).
 - **`/mcp`** ([docs/MCP.md](docs/MCP.md)): the same as tools for an assistant (`search_documents`, `get_document`, `invoice_totals`,
   the lists, `set_invoice_amounts`, `tag_document`). `claude mcp add --transport http matpaper https://…/mcp --header "Authorization: Bearer mp_…"`.
 

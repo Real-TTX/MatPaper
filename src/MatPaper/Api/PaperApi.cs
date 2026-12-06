@@ -37,7 +37,7 @@ public sealed class FilterQuery
     /// <summary>Up to and including this day, yyyy-MM-dd.</summary>
     [FromQuery(Name = "to")] public DateOnly? To { get; set; }
 
-    /// <summary>archive (default: not ignored, not deleted), pending (in the inbox), reviewed (confirmed), ignored, any.</summary>
+    /// <summary>archive (default: not ignored, not deleted), pending (in the inbox), reviewed (confirmed), ignored, deleted (the bin), any.</summary>
     [FromQuery(Name = "review")] public string? Review { get; set; }
 
     /// <summary>with, without or all (default).</summary>
@@ -51,6 +51,12 @@ public sealed class FilterQuery
 
     /// <summary>added (default), newest, oldest, title, amount, amount_desc.</summary>
     [FromQuery(Name = "sort")] public string? Sort { get; set; }
+
+    /// <summary>web: the lists as the browser shows them (the inbox and the ignored documents of the inbox page); api (default): everything the person may see.</summary>
+    [FromQuery(Name = "view")] public string? View { get; set; }
+
+    /// <summary>With view=web: an administrator's inbox of every owner.</summary>
+    [FromQuery(Name = "allOwners")] public bool? AllOwners { get; set; }
 
     public ApiFilter ToFilter() => new()
     {
@@ -67,6 +73,8 @@ public sealed class FilterQuery
         Scope = Scope,
         ChangedSince = ChangedSince,
         Sort = Sort,
+        View = View,
+        AllOwners = AllOwners ?? false,
     };
 
 }
@@ -89,6 +97,7 @@ public static class PaperApi
     {
         services.AddScoped<DocumentApiService>();
         services.AddScoped<DeviceSignInService>();
+        services.AddScoped<NameApiService>();
         services.AddRateLimiter(limiter => limiter.AddPolicy(DeviceStartRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
             http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
@@ -173,14 +182,14 @@ public static class PaperApi
             .DisableAntiforgery()
             .AddEndpointFilter(Refusals);
 
-        api.MapGet("/me", (CurrentUser user) => new MeAnswer(
-                user.UserId ?? 0, user.Username ?? string.Empty, user.DisplayName ?? string.Empty, user.Role ?? string.Empty,
-                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty, MeAnswer.AllFeatures))
-            .WithSummary("Who the key belongs to, whether it may write and what this MatPaper can do (features: filing, delete, thumbnail).");
+        api.MapGet("/me", (CurrentUser user, DocumentApiService documents) => new MeAnswer(
+                user.UserId ?? 0, user.Username ?? string.Empty, user.DisplayName ?? string.Empty, user.Role ?? string.Empty, user.IsAdmin,
+                ApiKeyAuthentication.CanWrite(user), user.Claim(ApiKeyAuthentication.KeyNameClaim) ?? string.Empty, MeAnswer.AllFeatures, documents.ArchiveNumbers()))
+            .WithSummary("Who the key belongs to, whether it may write, whether archive numbers are on, and what this MatPaper can do (features).");
 
         api.MapGet("/documents", async ([AsParameters] FilterQuery query, DocumentApiService documents, CancellationToken ct, int page = 1, int pageSize = 50) =>
                 await documents.SearchAsync(await documents.ResolveAsync(query.ToFilter(), ct), page, pageSize, ct))
-            .WithSummary("Documents of a filter, a page at a time (pageSize up to 500).");
+            .WithSummary("Documents of a filter, a page at a time (pageSize up to 500); view=web gives the lists of the browser (new clients send it).");
 
         api.MapGet("/documents/totals", async ([AsParameters] FilterQuery query, DocumentApiService documents, CancellationToken ct) =>
                 await documents.TotalsAsync(await documents.ResolveAsync(query.ToFilter(), ct), ct))
@@ -251,67 +260,26 @@ public static class PaperApi
 
         api.MapPatch("/documents/{id:long}", async (long id, DocumentChange change, DocumentApiService documents, CancellationToken ct) =>
                 await documents.ChangeAsync(id, change, ct))
-            .WithSummary("Change title, date, correspondent, type, project, archive number, review, amounts, invoice number, due date and tags (a key that may write). A filed file follows the template of its location.");
-
-        api.MapDelete("/documents/{id:long}", async (long id, DocumentApiService documents, CancellationToken ct) =>
-            {
-                await documents.DeleteAsync(id, ct);
-                return Results.NoContent();
-            })
-            .WithSummary("Delete a document as the browser does (its owner or an administrator, a key that may write). A filed file stays in its storage location.");
+            .WithSummary("Change title, date, correspondent, type, project, archive number, review (reviewed, pending, ignored; with storageLocation and filingMode on confirming), amounts, invoice number, due date and tags (a key that may write). A filed file follows the template of its location.");
 
         api.MapGet("/documents/{id:long}/thumbnail", async (long id, DocumentApiService documents, CancellationToken ct) =>
                 await documents.ThumbnailPathAsync(id, ct) is { } path ? Results.File(path, "image/webp") : Results.NotFound())
             .WithSummary("The picture of the first page (WebP), 404 while there is none.");
 
-        api.MapPost("/documents", async (HttpRequest request, DocumentApiService documents, DocumentIngestService ingest, CurrentUser user, CancellationToken ct) =>
+        api.MapDelete("/documents/{id:long}", async (long id, DocumentApiService documents, CancellationToken ct, bool block = false) =>
             {
-                if (!documents.CanWrite)
-                {
-                    throw new ApiException(403, string.Empty, "This key may only read. Make a key that may write.");
-                }
-
-                if (!request.HasFormContentType)
-                {
-                    throw new ApiException(400, "file", "Send the file as multipart/form-data in the field \"file\".");
-                }
-
-                var form = await request.ReadFormAsync(ct);
-                var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault()
-                    ?? throw new ApiException(400, "file", "Send the file as multipart/form-data in the field \"file\".");
-
-                var filter = await documents.ResolveAsync(new ApiFilter
-                {
-                    Correspondent = Values(form["correspondent"]),
-                    Type = Values(form["type"]),
-                    Tag = Values(form["tag"]),
-                    Project = Values(form["project"]),
-                }, ct);
-
-                await using var content = file.OpenReadStream();
-                var batch = await ingest.IngestFileAsync(content, Path.GetFileName(file.FileName), null,
-                    filter.CorrespondentIds.FirstOrDefault(i => i != 0) is var c and > 0 ? c : (long?)null,
-                    filter.DocumentTypeIds.FirstOrDefault(i => i != 0) is var t and > 0 ? t : (long?)null,
-                    filter.ProjectIds.FirstOrDefault(i => i != 0) is var p and > 0 ? p : (long?)null,
-                    filter.TagIds.Where(i => i != 0).ToList(), user.UserId, ct);
-
-                var answer = new UploadAnswer(
-                    batch.Items.Select(i => new UploadedDocument(i.Label, i.Result.Status.ToString().ToLowerInvariant(),
-                        i.Result.Status is IngestStatus.Created or IngestStatus.Duplicate ? i.Result.DocumentId : null)).ToList(),
-                    batch.Failed.Select(f => $"{f.Label}: {f.Reason}").ToList());
-                return Results.Json(answer, statusCode: batch.Created > 0 ? StatusCodes.Status201Created : StatusCodes.Status200OK);
+                await documents.DeleteAsync(id, block, ct);
+                return Results.NoContent();
             })
-            .DisableAntiforgery()
-            .WithSummary("Add a document (multipart: file; optional correspondent, type, tag, project by id or name). It lands in the inbox.");
+            .Produces(StatusCodes.Status204NoContent)
+            .WithSummary("Delete a document into the bin as the browser does (its owner or an administrator, a key that may write); block=true puts its content on the blocklist first (\"Delete and block\"). A filed file stays in its storage location.");
 
-        api.MapGet("/correspondents", async (DocumentApiService documents, CancellationToken ct) => await documents.CorrespondentsAsync(ct));
-        api.MapGet("/document-types", async (DocumentApiService documents, CancellationToken ct) => await documents.DocumentTypesAsync(ct));
-        api.MapGet("/tags", async (DocumentApiService documents, CancellationToken ct) => await documents.TagsAsync(ct));
-        api.MapGet("/projects", async (DocumentApiService documents, CancellationToken ct) => await documents.ProjectsAsync(ct));
+        // the inbox, the bin, the upload, the public links, the blocklist, the archive numbers and the names (PaperApiDocuments.cs)
+        api.MapDocumentApi();
     }
 
     /// <summary>The JSON body of a request; a missing or broken one is a 400 in the form of the API.</summary>
-    private static async Task<T> BodyAsync<T>(HttpRequest request, IStringLocalizer<SharedResource> l, CancellationToken ct)
+    internal static async Task<T> BodyAsync<T>(HttpRequest request, IStringLocalizer<SharedResource> l, CancellationToken ct)
         where T : class
     {
         try
@@ -332,7 +300,7 @@ public static class PaperApi
     /// Describes the JSON body that <see cref="BodyAsync{T}"/> reads (not <c>Accepts</c>: that one makes routing answer another content type with a 415
     /// that has no endpoint of its own, so it would end at the sign-in page instead of a 400 of the API).
     /// </summary>
-    private static async Task JsonBody<T>(OpenApiOperation operation, Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext context, CancellationToken ct)
+    internal static async Task JsonBody<T>(OpenApiOperation operation, Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext context, CancellationToken ct)
         => operation.RequestBody = new OpenApiRequestBody
         {
             Required = true,

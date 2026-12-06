@@ -39,6 +39,27 @@ public sealed record DocumentItem
     public string? ContentHash { get; init; }
 
     public InvoiceFacts? Invoice { get; init; }
+
+    /// <summary>The text recognition: <c>done</c>, <c>queued</c> (waiting for its turn), <c>running</c> (right now), <c>deferred</c> (a found file nobody started), <c>failed</c>.</summary>
+    public string Processing { get; init; } = "done";
+
+    /// <summary>The storage location it is filed in (for a staged document of the inbox: the one it is meant for), else null.</summary>
+    public NamedRef? StorageLocation { get; init; }
+
+    /// <summary>Whose it is (the display name), null when nobody's.</summary>
+    public NamedRef? Owner { get; init; }
+
+    /// <summary>It lies in the common area: everybody sees and edits it.</summary>
+    public bool IsCommon { get; init; }
+
+    /// <summary>The person of the key may change it (owner, common area, shared to edit, edit right on its project, administrator).</summary>
+    public bool CanEdit { get; init; }
+
+    /// <summary>The person of the key is its owner or an administrator: deleting, blocking, restoring and share links are theirs.</summary>
+    public bool IsOwner { get; init; }
+
+    /// <summary>It is in the bin (only the list with <c>review=deleted</c> shows such documents).</summary>
+    public bool Deleted { get; init; }
 }
 
 /// <summary>
@@ -104,10 +125,22 @@ public sealed record DocumentChange
     /// <summary>The number of the paper original; <c>null</c> removes it; a number another document has is a 409.</summary>
     public System.Text.Json.JsonElement ArchiveSerialNumber { get; init; }
 
-    /// <summary><c>reviewed</c> takes the document out of the inbox and files it (the "Confirm" of the browser); <c>pending</c> puts it back.</summary>
+    /// <summary>
+    /// <c>reviewed</c> takes the document out of the inbox and files it (the inbox's "Confirm"); <c>pending</c> puts a confirmed or an ignored one back into the
+    /// inbox; <c>ignored</c> waves a document of the inbox away (not one whose file still waits in the staging area).
+    /// </summary>
     public string? Review { get; init; }
 
-    /// <summary>Correspondents, types and tags that do not exist yet are made (else an unknown name is a 400).</summary>
+    /// <summary>
+    /// With <c>review: reviewed</c>: the storage location (id) the document is filed into, as the inbox's "Confirm" does (else its target, else the default
+    /// location). Without it, only for a document whose file still waits in the staging area: the location it is meant for (<c>null</c> removes it).
+    /// </summary>
+    public System.Text.Json.JsonElement StorageLocation { get; init; }
+
+    /// <summary>With <c>review: reviewed</c>, for a file found in a storage location: <c>keep</c> (default: it stays where it lies) or <c>refile</c> (it moves where the template of its location puts it).</summary>
+    public string? FilingMode { get; init; }
+
+    /// <summary>Correspondents, types (administrators only) and tags that do not exist yet are made (else an unknown name is a 400).</summary>
     public bool CreateNames { get; init; }
 
     /// <summary>Gross amount; send it with <see cref="Net"/> or <see cref="Tax"/> and the third is worked out. <c>clearAmounts</c> removes them.</summary>
@@ -128,19 +161,93 @@ public sealed record DocumentChange
     public IReadOnlyList<string>? RemoveTags { get; init; }
 }
 
+
 /// <summary>
-/// Who the key belongs to, and what this MatPaper can do through the API (<see cref="Features"/>: <c>filing</c> – PATCH of title, date, correspondent,
-/// type, project, archive number and review; <c>delete</c> – DELETE of a document; <c>thumbnail</c> – the picture of the first page), so a program
-/// knows before it asks.
+/// Who the key belongs to, and what this MatPaper can do through the API (<see cref="Features"/>), so a program knows before it asks:
+/// <list type="bullet">
+/// <item><c>filing</c> – PATCH of title, date, correspondent, type, project, archive number and review;</item>
+/// <item><c>delete</c> – DELETE of a document; <c>thumbnail</c> – the picture of the first page;</item>
+/// <item><c>web-view</c> – <c>view=web</c> of the lists (what the browser shows) and <c>GET /documents/removed</c>;</item>
+/// <item><c>inbox</c> – review <c>ignored</c>, storage location and filing mode on confirming, <c>/storage-locations</c>, analyze, process, suggestions;</item>
+/// <item><c>block</c> – <c>DELETE /documents/{id}?block=true</c> and the blocklist; <c>trash</c> – the bin (<c>review=deleted</c>, restore);</item>
+/// <item><c>names</c> – correspondents, tags, document types and projects with all their fields, made, changed and deleted;</item>
+/// <item><c>share</c> – the public links of a document; <c>upload-filing</c> – title, storage location, common area and createNames of an upload.</item>
+/// </list>
 /// </summary>
-public sealed record MeAnswer(long Id, string Username, string DisplayName, string Role, bool CanWrite, string KeyName, IReadOnlyList<string> Features)
+public sealed record MeAnswer(
+    long Id, string Username, string DisplayName, string Role, bool IsAdmin, bool CanWrite, string KeyName, IReadOnlyList<string> Features,
+    ArchiveNumbersInfo ArchiveNumbers)
 {
     /// <summary>What every MatPaper of this version can do through the API.</summary>
-    public static readonly IReadOnlyList<string> AllFeatures = ["filing", "delete", "thumbnail"];
+    public static readonly IReadOnlyList<string> AllFeatures =
+        ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view"];
 }
+
+/// <summary>
+/// The archive numbers of the paper originals (System → Archive numbers): whether they are on, and how a number is written on a label – <see cref="Prefix"/>,
+/// a space and the number with leading zeros up to <see cref="Digits"/> (<see cref="Format"/> shows it with zeros: <c>ASN 00000</c>).
+/// </summary>
+public sealed record ArchiveNumbersInfo(bool Enabled, string Format, string Prefix, int Digits);
+
+/// <summary>The next free archive number and how it is written on a label (<c>ASN 00118</c>).</summary>
+public sealed record NextArchiveNumber(long Number, string Text);
 
 /// <summary>The answer to an upload: one entry per document that came of the file (a ZIP or a stack with separator sheets gives several).</summary>
 public sealed record UploadAnswer(IReadOnlyList<UploadedDocument> Documents, IReadOnlyList<string> Failed);
 
 /// <summary>created, duplicate (the same file is already there: its id), blocked or nostorage.</summary>
 public sealed record UploadedDocument(string Name, string Status, long? Id);
+
+/// <summary>
+/// The ids that left the view of a list since a moment (<c>GET /documents/removed</c>), and the moment of the answer: send it as the next
+/// <c>since</c> (and <c>changedSince</c>), so no change falls between two calls.
+/// </summary>
+public sealed record RemovedAnswer(IReadOnlyList<long> Ids, DateTime Until);
+
+/// <summary>A storage location a document can be filed into: <c>kind</c> is <c>local</c>, <c>smb</c> or <c>cloud</c>.</summary>
+public sealed record StorageLocationItem(long Id, string Name, bool IsDefault, string Kind);
+
+/// <summary>"Reanalyze": <see cref="Overwrite"/> also replaces type, correspondent, date and invoice number that are set already (else only empty ones are filled).</summary>
+public sealed record AnalyzeInput(bool Overwrite);
+
+/// <summary>
+/// What the text of a document suggests: names for a correspondent that does not exist yet, the existing correspondent it names, and the archive number on a
+/// label on its first page (read from the file; null when there is none, archive numbers are off, or the person may not edit the document).
+/// </summary>
+public sealed record SuggestionsAnswer(IReadOnlyList<string> Correspondents, NamedRef? ExistingCorrespondent, long? ArchiveSerialNumber);
+
+/// <summary>An entry of the blocklist: content (its SHA-256) that an import or a storage search skips, for its owner (null: for everybody).</summary>
+public sealed record BlockedItem(long Id, string Name, string? OriginalFileName, string ContentHash, NamedRef? Owner, DateTime Created);
+
+/// <summary>A public link of a document: anybody with <see cref="Url"/> sees and downloads it without signing in, until <see cref="Expires"/> (null: never).</summary>
+public sealed record ShareLinkItem(long Id, string Url, DateTime? Expires, DateTime Created);
+
+/// <summary>A new public link: <see cref="Expires"/> in the future (UTC), or null for a link that never expires.</summary>
+public sealed record ShareLinkInput(DateTime? Expires);
+
+/// <summary>A correspondent with everything the page has; <see cref="DocumentCount"/> counts the documents of the archive the person sees.</summary>
+public sealed record CorrespondentItem(long Id, string Name, string? MatchPattern, string? Email, string? Phone, string? Address, string? Notes, int DocumentCount);
+
+/// <summary>A tag; <see cref="DocumentCount"/> counts the documents of the archive the person sees.</summary>
+public sealed record TagItem(long Id, string Name, string? Color, int DocumentCount);
+
+/// <summary>A document type; <see cref="DocumentCount"/> counts the documents of the archive the person sees.</summary>
+public sealed record DocumentTypeItem(long Id, string Name, string? MatchPattern, int DocumentCount);
+
+/// <summary>
+/// A project the person sees (own, common, shared); <see cref="CanEdit"/>: the person may rename, delete it and move it into the common area (its owner or
+/// an administrator).
+/// </summary>
+public sealed record ProjectItem(long Id, string Name, string? Color, bool IsCommon, NamedRef? Owner, bool CanEdit, int DocumentCount);
+
+/// <summary>A new or changed correspondent: a field left out (null) stays as it is; <c>""</c> removes an optional one. The name is required for a new one.</summary>
+public sealed record CorrespondentChange(string? Name, string? MatchPattern, string? Email, string? Phone, string? Address, string? Notes);
+
+/// <summary>A new or changed tag: a colour as <c>#rrggbb</c> (<c>""</c> or none: grey).</summary>
+public sealed record TagChange(string? Name, string? Color);
+
+/// <summary>A new or changed document type (administrators).</summary>
+public sealed record DocumentTypeChange(string? Name, string? MatchPattern);
+
+/// <summary>A new or changed project; <see cref="IsCommon"/> moves it into the common area or out of it (null: as it is).</summary>
+public sealed record ProjectChange(string? Name, string? Color, bool? IsCommon);

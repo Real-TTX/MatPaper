@@ -4,7 +4,9 @@ using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPlatform;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Api;
 
@@ -48,6 +50,15 @@ public sealed record ApiFilter
 
     /// <summary>added | newest | oldest | title | amount | amount_desc.</summary>
     public string? Sort { get; init; }
+
+    /// <summary>
+    /// <c>web</c>: the lists as the browser shows them – the inbox (<c>review=pending</c>) and the ignored documents as the inbox page scopes them (own and
+    /// common ones; an administrator adds every owner's with <see cref="AllOwners"/>). Without it (or <c>api</c>): every document the person may see.
+    /// </summary>
+    public string? View { get; init; }
+
+    /// <summary>With <c>view=web</c>: an administrator's inbox and ignored documents of every owner (ignored for everybody else, as in the browser).</summary>
+    public bool AllOwners { get; init; }
 }
 
 /// <summary>
@@ -55,35 +66,71 @@ public sealed record ApiFilter
 /// the document list (<see cref="DocumentQuery"/>), the same access rules (<see cref="DocumentAccess"/>), the same sums. Refusals are
 /// <see cref="ApiException"/>s.
 /// </summary>
-public sealed class DocumentApiService
+public sealed partial class DocumentApiService
 {
     public const int MaxPageSize = 500;
 
     private readonly AppDbContext _db;
     private readonly CurrentUser _user;
+    private readonly AppConfig _config;
     private readonly BarcodeOptions _barcodes;
     private readonly DocumentFilingService _filing;
     private readonly DocumentStorageService _storage;
+    private readonly DocumentActions _actions;
+    private readonly DocumentProcessingQueue _queue;
+    private readonly ShareLinkService _shareLinks;
+    private readonly ArchiveNumberService _numbers;
+    private readonly DocumentIngestService _ingest;
+    private readonly MatPlatformSettings _platform;
+    private readonly IHttpContextAccessor _http;
+    private readonly IStringLocalizer<SharedResource> _l;
 
-    public DocumentApiService(AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing, DocumentStorageService storage)
+    public DocumentApiService(
+        AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing, DocumentStorageService storage, DocumentActions actions,
+        DocumentProcessingQueue queue, ShareLinkService shareLinks, ArchiveNumberService numbers, DocumentIngestService ingest, MatPlatformSettings platform,
+        IHttpContextAccessor http, IStringLocalizer<SharedResource> l)
     {
         _db = db;
         _storage = storage;
         _user = user;
+        _config = config;
         _barcodes = config.ResolveBarcodeOptions();
         _filing = filing;
+        _actions = actions;
+        _queue = queue;
+        _shareLinks = shareLinks;
+        _numbers = numbers;
+        _ingest = ingest;
+        _platform = platform;
+        _http = http;
+        _l = l;
     }
 
     /// <summary>The key may change documents (a claim the key's authentication sets).</summary>
     public bool CanWrite => ApiKeyAuthentication.CanWrite(_user);
 
+    /// <summary>A 403 unless the key may write.</summary>
+    public void RequireWrite()
+    {
+        if (!CanWrite)
+        {
+            throw new ApiException(403, string.Empty, "This key may only read. Make a key that may write.");
+        }
+    }
+
     /// <summary>The filter of <paramref name="input"/> with names turned into ids; an unknown name is a 400.</summary>
     public async Task<DocumentFilter> ResolveAsync(ApiFilter input, CancellationToken ct)
     {
         var review = (input.Review ?? "archive").Trim().ToLowerInvariant();
-        if (review is not ("archive" or "pending" or "reviewed" or "ignored" or "any" or "all"))
+        if (review is not ("archive" or "pending" or "reviewed" or "ignored" or "deleted" or "any" or "all"))
         {
-            throw new ApiException(400, "review", "review is archive, pending, reviewed, ignored or any.");
+            throw new ApiException(400, "review", "review is archive, pending, reviewed, ignored, deleted or any.");
+        }
+
+        var view = (input.View ?? "api").Trim().ToLowerInvariant();
+        if (view is not ("api" or "web"))
+        {
+            throw new ApiException(400, "view", L("view is web or api."));
         }
 
         var amount = (input.Amount ?? "all").Trim().ToLowerInvariant();
@@ -134,6 +181,8 @@ public sealed class DocumentApiService
             Scope = scope,
             ChangedSince = input.ChangedSince?.ToUniversalTime(),
             Sort = sort,
+            InboxScope = view == "web" && review is "pending" or "ignored",
+            AllOwners = view == "web" && input.AllOwners && _user.IsAdmin,
         };
     }
 
@@ -146,7 +195,7 @@ public sealed class DocumentApiService
         var query = Filtered(filter);
         var total = await query.CountAsync(ct);
         var rows = await Project(DocumentQuery.Sort(query, filter, _barcodes).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct);
-        return new DocumentPage(rows.Select(ToItem).ToList(), total, page, pageSize);
+        return new DocumentPage(await ItemsAsync(rows, ct), total, page, pageSize);
     }
 
     /// <summary>The sums of the documents of <paramref name="filter"/>.</summary>
@@ -157,9 +206,18 @@ public sealed class DocumentApiService
             totals.Currencies.Select(c => new CurrencyTotalAnswer(c.Currency, c.Count, c.Gross, c.NetComplete ? c.Net : null, c.NetComplete ? c.Tax : null)).ToList());
     }
 
-    /// <summary>The documents of <paramref name="filter"/> that the person may see, unsorted (for the export).</summary>
+    /// <summary>
+    /// The documents of <paramref name="filter"/> that the person may see, unsorted (for the export). With <see cref="DocumentFilter.InboxScope"/> the inbox and
+    /// the ignored documents are those of the inbox page (own and common ones, an administrator's of every owner with <see cref="DocumentFilter.AllOwners"/>).
+    /// </summary>
     public IQueryable<Document> Filtered(DocumentFilter filter)
-        => DocumentQuery.Where(_db.Documents.AsNoTracking().AccessibleTo(_user), filter, _user.UserId, _barcodes);
+    {
+        var documents = _db.Documents.AsNoTracking();
+        var seen = !filter.InboxScope ? documents.AccessibleTo(_user)
+            : filter.Review == "ignored" ? documents.IgnoredOf(_user.UserId, _user.IsAdmin, filter.AllOwners)
+            : documents.InInboxOf(_user.UserId, _user.IsAdmin, filter.AllOwners);
+        return DocumentQuery.Where(seen, filter, _user.UserId, _barcodes);
+    }
 
     /// <summary>The sort of <paramref name="filter"/> on <paramref name="query"/>.</summary>
     public IQueryable<Document> Sorted(IQueryable<Document> query, DocumentFilter filter) => DocumentQuery.Sort(query, filter, _barcodes);
@@ -169,7 +227,7 @@ public sealed class DocumentApiService
     {
         var row = await Project(_db.Documents.AsNoTracking().AccessibleTo(_user).Where(d => d.Id == id && d.UpdateState != UpdateState.Deleted))
             .FirstOrDefaultAsync(ct);
-        return row is null ? throw NotFound() : ToItem(row);
+        return row is null ? throw NotFound() : (await ItemsAsync([row], ct))[0];
     }
 
     /// <summary>The recognised text of a document.</summary>
@@ -190,14 +248,13 @@ public sealed class DocumentApiService
                .FirstOrDefaultAsync(d => d.Id == id && d.UpdateState != UpdateState.Deleted, ct)
            ?? throw NotFound();
 
-    /// <summary>Changes amounts, invoice number, due date and tags of a document (a key that may write, a person who may edit it).</summary>
-    public async Task<DocumentItem> ChangeAsync(long id, DocumentChange change, CancellationToken ct)
+    /// <summary>
+    /// The tracked document (with its tags) for a change: a key that may write (403), a document the person sees (404) and may edit (403) – the rule of the
+    /// inbox and the document page.
+    /// </summary>
+    private async Task<Document> EditableAsync(long id, CancellationToken ct)
     {
-        if (!CanWrite)
-        {
-            throw new ApiException(403, string.Empty, "This key may only read. Make a key that may write.");
-        }
-
+        RequireWrite();
         var document = await _db.Documents
             .Include(d => d.DocumentTags)
             .AccessibleTo(_user)
@@ -209,11 +266,42 @@ public sealed class DocumentApiService
             throw new ApiException(403, string.Empty, "You may read this document but not change it.");
         }
 
+        return document;
+    }
+
+    /// <summary>Changes amounts, invoice number, due date and tags of a document (a key that may write, a person who may edit it).</summary>
+    public async Task<DocumentItem> ChangeAsync(long id, DocumentChange change, CancellationToken ct)
+    {
+        var document = await EditableAsync(id, ct);
+
         var touchesAmounts = change.ClearAmounts || change.Gross is not null || change.Net is not null || change.Tax is not null
             || change.Currency is not null || change.DueDate is not null || change.InvoiceNumber is not null;
         if (touchesAmounts && document.IsEInvoice)
         {
             throw new ApiException(409, "gross", "The amounts of an e-invoice come from its data and cannot be changed.");
+        }
+
+        // what the review asks for is checked before anything changes
+        var review = change.Review?.Trim().ToLowerInvariant();
+        if (review is not (null or "" or "reviewed" or "pending" or "ignored"))
+        {
+            throw new ApiException(400, "review", L("review is \"reviewed\", \"pending\" or \"ignored\"."));
+        }
+
+        var refile = change.FilingMode?.Trim().ToLowerInvariant() switch
+        {
+            null or "" => false,
+            "keep" when review == "reviewed" => false,
+            "refile" when review == "reviewed" => true,
+            "keep" or "refile" => throw new ApiException(400, "filingMode", L("filingMode only goes with review: reviewed.")),
+            _ => throw new ApiException(400, "filingMode", L("filingMode is keep or refile.")),
+        };
+
+        var location = await LocationAsync(change.StorageLocation, ct);
+        if (location.Given && review != "reviewed" && !document.IsStaged)
+        {
+            throw new ApiException(400, "storageLocation",
+                L("A storage location is taken when the document is confirmed (review: reviewed) or while its file waits in the staging area."));
         }
 
         if (change.ClearAmounts)
@@ -257,9 +345,7 @@ public sealed class DocumentApiService
             {
                 foreach (var name in (change.AddTags ?? []).Select(t => t.Trim()).Where(t => t.Length > 0 && Find(t, all) is null).Distinct(StringComparer.CurrentCultureIgnoreCase))
                 {
-                    var created = await NameIdAsync("addTags", JsonSerializer.SerializeToElement(name), _db.Tags.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
-                        n => new Tag { Name = n }, ct);
-                    all.Add(new NamedRef(created!.Value, name));
+                    all.Add(new NamedRef(await MakeTagAsync(name, ct), name));
                 }
             }
 
@@ -287,14 +373,20 @@ public sealed class DocumentApiService
             }
         }
 
-        var refile = await ApplyFilingAsync(document, change, now, ct);
+        var moveFile = await ApplyFilingAsync(document, change, now, ct);
+
+        // a staged file only remembers where it is meant to go (the document page does the same)
+        if (location.Given && review != "reviewed")
+        {
+            document.StorageLocationId = location.Id;
+        }
 
         document.UpdateState = UpdateState.Updated;
         document.UpdateDate = now;
         document.UpdateUserId = _user.UserId;
         try
         {
-            if (refile)
+            if (moveFile)
             {
                 // saves, moves a filed file where the template now puts it (back again when the save fails) and writes its metadata file
                 await _filing.RefileAndSaveAsync(document, ct);
@@ -310,13 +402,13 @@ public sealed class DocumentApiService
             throw new ApiException(409, "archiveSerialNumber", "Another document has this archive number.");
         }
 
-        await ApplyReviewAsync(document, change.Review, ct);
+        await ApplyReviewAsync(document, review, location.Given ? location.Id : null, refile, ct);
         return await GetAsync(id, ct);
     }
 
     /// <summary>
     /// Title, date, correspondent, type, project and archive number of a change (what is sent); true when one of them changed what the path of a filed
-    /// file is made of. Names that do not exist are made when the change asks for it.
+    /// file is made of. Names that do not exist are made when the change asks for it (document types only by an administrator, as in the browser).
     /// </summary>
     private async Task<bool> ApplyFilingAsync(Document document, DocumentChange change, DateTime now, CancellationToken ct)
     {
@@ -349,27 +441,21 @@ public sealed class DocumentApiService
 
         if (change.Correspondent.ValueKind != JsonValueKind.Undefined)
         {
-            var id = await NameIdAsync<Correspondent>("correspondent", change.Correspondent,
-                _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted).Select(c => new NamedRef(c.Id, c.Name)),
-                change.CreateNames ? name => new Correspondent { Name = name } : null, ct);
+            var id = await CorrespondentIdAsync("correspondent", change.Correspondent, change.CreateNames, ct);
             refile |= id != document.CorrespondentId;
             document.CorrespondentId = id;
         }
 
         if (change.Type.ValueKind != JsonValueKind.Undefined)
         {
-            var id = await NameIdAsync<DocumentType>("type", change.Type,
-                _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
-                change.CreateNames ? name => new DocumentType { Name = name } : null, ct);
+            var id = await TypeIdAsync("type", change.Type, change.CreateNames, ct);
             refile |= id != document.DocumentTypeId;
             document.DocumentTypeId = id;
         }
 
         if (change.Project.ValueKind != JsonValueKind.Undefined)
         {
-            // only a project the person may see; a project is never made here (it decides who sees the document)
-            document.ProjectId = await NameIdAsync<Project>("project", change.Project,
-                _db.Projects.Where(p => p.UpdateState != UpdateState.Deleted).AccessibleTo(_user).Select(p => new NamedRef(p.Id, p.Name)), null, ct);
+            document.ProjectId = await ProjectIdAsync("project", change.Project, ct);
         }
 
         if (change.ArchiveSerialNumber.ValueKind != JsonValueKind.Undefined)
@@ -393,28 +479,39 @@ public sealed class DocumentApiService
         return refile;
     }
 
-    /// <summary><c>reviewed</c>: out of the inbox and filed, as the browser's "Confirm"; <c>pending</c>: back into the inbox (the file stays where it is).</summary>
-    private async Task ApplyReviewAsync(Document document, string? review, CancellationToken ct)
+    /// <summary>
+    /// <c>reviewed</c>: the inbox's "Confirm" (filed into <paramref name="storageLocationId"/> or its target, a found file kept or moved by the template; a
+    /// found file nobody read yet gets its text recognition now); <c>pending</c>: back into the inbox, also an ignored one (the file stays where it is);
+    /// <c>ignored</c>: waved away, as in the inbox.
+    /// </summary>
+    private async Task ApplyReviewAsync(Document document, string? review, long? storageLocationId, bool refile, CancellationToken ct)
     {
-        switch (review?.Trim().ToLowerInvariant())
+        switch (review)
         {
             case null or "":
                 return;
             case "reviewed" when document.ReviewState == ReviewState.Reviewed:
                 return;
             case "reviewed":
+                if (document.ReviewState != ReviewState.Pending)
+                {
+                    throw new ApiException(409, "review", L("Only a document in the inbox can be confirmed: put an ignored one back first (review: pending)."));
+                }
+
                 if (document.OcrState == OcrState.Pending)
                 {
                     throw new ApiException(409, "review", "The document is still being processed – confirm it again in a moment.");
                 }
 
-                var mode = document.IsStaged ? FilingMode.FromStaging : FilingMode.KeepInPlace;
-                var result = await _filing.FileAsync(document, null, mode, _user.UserId, ct);
+                var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct);
                 if (!result.Success)
                 {
                     throw new ApiException(409, "review", result.Error ?? "The document could not be filed.");
                 }
 
+                return;
+            case "pending" when document.ReviewState == ReviewState.Ignored:
+                await _actions.UnignoreAsync(document, ct);
                 return;
             case "pending":
                 if (document.ReviewState != ReviewState.Pending)
@@ -428,18 +525,25 @@ public sealed class DocumentApiService
 
                 return;
             default:
-                throw new ApiException(400, "review", "review is \"reviewed\" or \"pending\".");
+                switch (await _actions.IgnoreAsync(document, ct))
+                {
+                    case IgnoreOutcome.Staged:
+                        throw new ApiException(409, "review", L("A document that is still in the staging area cannot be ignored — take it over or delete it."));
+                    case IgnoreOutcome.NotWaiting:
+                        throw new ApiException(409, "review", L("Only a document in the inbox can be ignored."));
+                }
+
+                return;
         }
     }
 
-    /// <summary>Deletes a document as the browser does: its owner or an administrator, a key that may write; a filed file stays in its location.</summary>
-    public async Task DeleteAsync(long id, CancellationToken ct)
+    /// <summary>
+    /// Deletes a document as the browser does: its owner or an administrator, a key that may write; a filed file stays in its location. With
+    /// <paramref name="block"/> its content goes on the blocklist first (the browser's "Delete and block").
+    /// </summary>
+    public async Task DeleteAsync(long id, bool block, CancellationToken ct)
     {
-        if (!CanWrite)
-        {
-            throw new ApiException(403, string.Empty, "This key may only read. Make a key that may write.");
-        }
-
+        RequireWrite();
         var document = await _db.Documents.AccessibleTo(_user)
             .FirstOrDefaultAsync(d => d.Id == id && d.UpdateState != UpdateState.Deleted, ct) ?? throw NotFound();
         if (!DocumentAccess.IsOwnerOrAdmin(document, _user.UserId, _user.IsAdmin))
@@ -447,18 +551,7 @@ public sealed class DocumentApiService
             throw new ApiException(403, string.Empty, "Only the owner of a document (or an administrator) may delete it.");
         }
 
-        // a staged document never reached a location: its inbox file goes as well (DocumentsEdit.OnPostDeleteAsync)
-        if (document.IsStaged)
-        {
-            _storage.TryDeleteStaged(document.RelativePath);
-            document.IsStaged = false;
-            document.RelativePath = string.Empty;
-        }
-
-        document.UpdateState = UpdateState.Deleted;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _user.UserId;
-        await _db.SaveChangesAsync(ct);
+        await _actions.DeleteAsync(document, block, ct);
     }
 
     /// <summary>The file of the picture of the first page, null while there is none.</summary>
@@ -477,6 +570,33 @@ public sealed class DocumentApiService
         return File.Exists(path) ? path : null;
     }
 
+    /// <summary>A storage location of a change: whether one was sent, and its id (null removes it); an unknown or deleted one is a 400.</summary>
+    private async Task<(bool Given, long? Id)> LocationAsync(JsonElement value, CancellationToken ct)
+    {
+        if (value.ValueKind == JsonValueKind.Undefined)
+        {
+            return (false, null);
+        }
+
+        if (value.ValueKind == JsonValueKind.Null)
+        {
+            return (true, null);
+        }
+
+        long? id = value.ValueKind switch
+        {
+            JsonValueKind.Number when value.TryGetInt64(out var number) => number,
+            JsonValueKind.String when long.TryParse(value.GetString(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) => number,
+            _ => null,
+        };
+        if (id is null || !await _db.StorageLocations.AnyAsync(s => s.Id == id && s.UpdateState != UpdateState.Deleted, ct))
+        {
+            throw new ApiException(400, "storageLocation", L("There is no such storage location."));
+        }
+
+        return (true, id);
+    }
+
     /// <summary>The text of a value (null for JSON null or an empty string); a number becomes its digits.</summary>
     private static string? Text(JsonElement value, string field) => value.ValueKind switch
     {
@@ -486,11 +606,32 @@ public sealed class DocumentApiService
         _ => throw new ApiException(400, field, $"{field} is a name, an id or null."),
     };
 
+    /// <summary>A correspondent by name or id (null: none); an unknown name is made when <paramref name="create"/> asks for it (anybody may, as in the browser).</summary>
+    private Task<long?> CorrespondentIdAsync(string field, JsonElement value, bool create, CancellationToken ct)
+        => NameIdAsync<Correspondent>(field, value, _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted).Select(c => new NamedRef(c.Id, c.Name)),
+            create ? name => new Correspondent { Name = name, UpdateState = UpdateState.Created } : null, null, ct);
+
+    /// <summary>A document type by name or id; only an administrator makes an unknown one (System → Document types), anybody else gets a 403.</summary>
+    private Task<long?> TypeIdAsync(string field, JsonElement value, bool create, CancellationToken ct)
+        => NameIdAsync<DocumentType>(field, value, _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
+            create && _user.IsAdmin ? name => new DocumentType { Name = name, UpdateState = UpdateState.Created } : null,
+            create ? L("Document types are managed by administrators.") : null, ct);
+
+    /// <summary>A project by name or id, one the person may see; a project is never made here (it decides who sees the document).</summary>
+    private Task<long?> ProjectIdAsync(string field, JsonElement value, CancellationToken ct)
+        => NameIdAsync<Project>(field, value, _db.Projects.Where(p => p.UpdateState != UpdateState.Deleted).AccessibleTo(_user).Select(p => new NamedRef(p.Id, p.Name)),
+            null, null, ct);
+
+    private async Task<long> MakeTagAsync(string name, CancellationToken ct)
+        => (await NameIdAsync<Tag>("addTags", JsonSerializer.SerializeToElement(name), _db.Tags.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
+            n => new Tag { Name = n, UpdateState = UpdateState.Created }, null, ct))!.Value;
+
     /// <summary>
-    /// The id of a name or id (null: removed). An unknown name is made by <paramref name="make"/> when it is given, else it is a 400.
+    /// The id of a name or id (null: removed). An unknown name is made by <paramref name="make"/> when it is given; else it is a 403 with
+    /// <paramref name="notAllowed"/> when making it is not the person's to do, else a 400.
     /// </summary>
-    private async Task<long?> NameIdAsync<T>(string field, JsonElement value, IQueryable<NamedRef> known, Func<string, T>? make, CancellationToken ct)
-        where T : class
+    private async Task<long?> NameIdAsync<T>(string field, JsonElement value, IQueryable<NamedRef> known, Func<string, T>? make, string? notAllowed, CancellationToken ct)
+        where T : BaseEntity
     {
         if (Text(value, field) is not { } text)
         {
@@ -505,33 +646,18 @@ public sealed class DocumentApiService
 
         if (make is null || value.ValueKind == JsonValueKind.Number)
         {
-            throw new ApiException(400, field, $"There is no {field} \"{text}\".");
+            throw notAllowed is not null && value.ValueKind != JsonValueKind.Number
+                ? new ApiException(403, field, notAllowed)
+                : new ApiException(400, field, $"There is no {field} \"{text}\".");
         }
 
         var now = DateTime.UtcNow;
         var entity = make(text);
-        if (entity is BaseEntity audited)
-        {
-            audited.CreateDate = audited.UpdateDate = now;
-            audited.CreateUserId = audited.UpdateUserId = _user.UserId;
-        }
-
-        switch (entity)
-        {
-            case Correspondent correspondent:
-                correspondent.UpdateState = UpdateState.Created;
-                break;
-            case DocumentType type:
-                type.UpdateState = UpdateState.Created;
-                break;
-            case Tag tag:
-                tag.UpdateState = UpdateState.Created;
-                break;
-        }
-
+        entity.CreateDate = entity.UpdateDate = now;
+        entity.CreateUserId = entity.UpdateUserId = _user.UserId;
         _db.Add(entity);
         await _db.SaveChangesAsync(ct);
-        return ((BaseEntity)(object)entity).Id;
+        return entity.Id;
     }
 
     public Task<List<NamedRef>> CorrespondentsAsync(CancellationToken ct)
@@ -547,6 +673,9 @@ public sealed class DocumentApiService
         => _db.Projects.AsNoTracking().Where(p => p.UpdateState != UpdateState.Deleted).AccessibleTo(_user).OrderBy(p => p.Name).Select(p => new NamedRef(p.Id, p.Name)).ToListAsync(ct);
 
     private static ApiException NotFound() => new(404, "id", "There is no such document (or you may not see it).");
+
+    /// <summary>A text of the API in the language of the request (the German ones are in the resources).</summary>
+    private string L(string text) => _l[text].Value;
 
     private static decimal? Round(decimal? value) => value is decimal v ? Math.Round(v, 2, MidpointRounding.AwayFromZero) : null;
 
@@ -618,7 +747,8 @@ public sealed class DocumentApiService
         NamedRef? Correspondent, NamedRef? DocumentType, NamedRef? Project, List<TagRef> Tags,
         ReviewState ReviewState, long? ArchiveSerialNumber, string OriginalFileName, long FileSize, int PageCount, string? ContentHash,
         string? InvoiceNumber, decimal? NetAmount, decimal? TaxAmount, decimal? GrossAmount, string? Currency, DateTime? DueDate,
-        bool IsEInvoice, bool HasEInvoiceXml, string? SellerVatId, string? SellerIban, string? BuyerName, string? BuyerReference);
+        bool IsEInvoice, bool HasEInvoiceXml, string? SellerVatId, string? SellerIban, string? BuyerName, string? BuyerReference,
+        OcrState OcrState, NamedRef? StorageLocation, long? OwnerId, NamedRef? Owner, bool IsCommon, UpdateState UpdateState);
 
     private static IQueryable<Row> Project(IQueryable<Document> query)
         => query.Select(d => new Row(
@@ -629,12 +759,30 @@ public sealed class DocumentApiService
             d.DocumentTags.Where(t => t.Tag != null).OrderBy(t => t.Tag!.Name).Select(t => new TagRef(t.Tag!.Id, t.Tag.Name, t.Tag.Color)).ToList(),
             d.ReviewState, d.ArchiveSerialNumber, d.OriginalFileName, d.FileSize, d.PageCount, d.ContentHash,
             d.InvoiceNumber, d.NetAmount, d.TaxAmount, d.GrossAmount, d.Currency, d.DueDate,
-            d.IsEInvoice, d.HasEInvoiceXml, d.SellerVatId, d.SellerIban, d.BuyerName, d.BuyerReference));
+            d.IsEInvoice, d.HasEInvoiceXml, d.SellerVatId, d.SellerIban, d.BuyerName, d.BuyerReference,
+            d.OcrState,
+            d.StorageLocation != null ? new NamedRef(d.StorageLocation.Id, d.StorageLocation.Name) : null,
+            d.OwnerId,
+            d.Owner != null ? new NamedRef(d.Owner.Id, d.Owner.DisplayName != "" ? d.Owner.DisplayName : d.Owner.Username) : null,
+            d.IsCommon, d.UpdateState));
+
+    /// <summary>The items of <paramref name="rows"/>, with what the person of the key may do with each (one more query for the whole list).</summary>
+    private async Task<List<DocumentItem>> ItemsAsync(IReadOnlyList<Row> rows, CancellationToken ct)
+    {
+        var ids = rows.Select(r => r.Id).ToList();
+        var editable = ids.Count == 0 ? [] : (await _db.Documents.AsNoTracking()
+            .Where(d => ids.Contains(d.Id))
+            .EditableBy(_user.UserId, _user.IsAdmin)
+            .Select(d => d.Id)
+            .ToListAsync(ct)).ToHashSet();
+        var running = _queue.Running;
+        return rows.Select(r => ToItem(r, editable.Contains(r.Id), running)).ToList();
+    }
 
     /// <summary>A stored day (midnight UTC, as the pages and the analysis write it) as the day it is.</summary>
     private static DateOnly? Day(DateTime? value) => value is DateTime v ? DateOnly.FromDateTime(v) : null;
 
-    private static DocumentItem ToItem(Row r) => new()
+    private DocumentItem ToItem(Row r, bool canEdit, long? running) => new()
     {
         Id = r.Id,
         Title = r.Title,
@@ -669,5 +817,18 @@ public sealed class DocumentApiService
                 BuyerName = r.BuyerName,
                 BuyerReference = r.BuyerReference,
             },
+        Processing = r.OcrState switch
+        {
+            OcrState.Done => "done",
+            OcrState.Failed => "failed",
+            OcrState.Deferred => "deferred",
+            _ => running == r.Id ? "running" : "queued",
+        },
+        StorageLocation = r.StorageLocation,
+        Owner = r.Owner,
+        IsCommon = r.IsCommon,
+        CanEdit = canEdit,
+        IsOwner = _user.IsAdmin || (_user.UserId is long uid && r.OwnerId == uid),
+        Deleted = r.UpdateState == UpdateState.Deleted,
     };
 }

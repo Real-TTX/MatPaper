@@ -30,6 +30,21 @@ public class AppDbContext : DbContext
     public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
     public DbSet<DeviceLink> DeviceLinks => Set<DeviceLink>();
+    public DbSet<DocumentTombstone> DocumentTombstones => Set<DocumentTombstone>();
+
+    /// <summary>Saves, with the notes of documents somebody may have lost sight of (<see cref="Services.DocumentTombstones"/>).</summary>
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        await Services.DocumentTombstones.NoteAsync(this, cancellationToken);
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <inheritdoc cref="SaveChangesAsync(bool, CancellationToken)"/>
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        Services.DocumentTombstones.NoteAsync(this, CancellationToken.None).GetAwaiter().GetResult();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -57,6 +72,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<Connection>().ToTable("Connection");
         modelBuilder.Entity<ApiKey>().ToTable("ApiKey");
         modelBuilder.Entity<DeviceLink>().ToTable("DeviceLink");
+        modelBuilder.Entity<DocumentTombstone>().ToTable("DocumentTombstone");
 
         // A key is looked up by its prefix, then its hash is compared.
         modelBuilder.Entity<ApiKey>(entity =>
@@ -69,6 +85,13 @@ public class AppDbContext : DbContext
             entity.Property(k => k.Client).HasMaxLength(40);
             entity.Property(k => k.DeviceName).HasMaxLength(120);
             entity.HasOne(k => k.User).WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // GET /api/v1/documents/removed asks for the notes of one person since a moment.
+        modelBuilder.Entity<DocumentTombstone>(entity =>
+        {
+            entity.HasIndex(t => new { t.UserId, t.Date });
+            entity.HasOne<User>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // A device finds its sign-in by the hash of its code, the confirm page by the code the person types.

@@ -121,6 +121,31 @@ public static class DocumentAccess
         return false;
     }
 
+    /// <summary>
+    /// The rule of <see cref="CanEditAsync"/> as a filter, for a whole list at once (the API tells per document whether it may be changed): owner, the
+    /// common area, a document share with edit rights, or an edit right on its project. Keep both in step.
+    /// </summary>
+    public static IQueryable<Document> EditableBy(this IQueryable<Document> query, long? userId, bool isAdmin)
+    {
+        if (isAdmin)
+        {
+            return query;
+        }
+
+        if (userId is null)
+        {
+            return query.Where(_ => false);
+        }
+
+        return query.Where(d =>
+            d.OwnerId == userId ||
+            d.IsCommon ||
+            d.Shares.Any(s => s.UserId == userId && s.CanEdit && s.UpdateState != UpdateState.Deleted) ||
+            (d.Project != null && d.Project.UpdateState != UpdateState.Deleted && (
+                d.Project.OwnerId == userId ||
+                d.Project.Shares.Any(ps => ps.UserId == userId && ps.CanEdit && ps.UpdateState != UpdateState.Deleted))));
+    }
+
     /// <summary>True if the user may perform owner-only actions (delete, manage shares, toggle common).</summary>
     public static bool IsOwnerOrAdmin(Document doc, long? userId, bool isAdmin)
         => isAdmin || (userId != null && doc.OwnerId == userId);

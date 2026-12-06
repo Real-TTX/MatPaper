@@ -48,6 +48,7 @@ public sealed class DocumentProcessingService : BackgroundService
         {
             try
             {
+                _queue.SetRunning(documentId);
                 await ProcessAsync(documentId, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -58,6 +59,10 @@ public sealed class DocumentProcessingService : BackgroundService
             {
                 _logger.LogError(ex, "Unhandled error while processing document {DocumentId}", documentId);
                 await TryMarkFailedAsync(documentId, stoppingToken);
+            }
+            finally
+            {
+                _queue.SetRunning(0);
             }
         }
     }

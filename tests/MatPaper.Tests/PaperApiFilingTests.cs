@@ -108,7 +108,8 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
     {
         var s = await SeedAsync();
         var me = await JsonAsync(await Client(s.AliceRead).GetAsync("/api/v1/me"));
-        Assert.Equal(["filing", "delete", "thumbnail"], me.GetProperty("features").EnumerateArray().Select(f => f.GetString()).ToList());
+        Assert.Equal(["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view"],
+            me.GetProperty("features").EnumerateArray().Select(f => f.GetString()).ToList());
         Assert.False(me.GetProperty("canWrite").GetBoolean());
     }
 
@@ -132,10 +133,15 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
         var unknown = await PatchAsync(client, s.Letter, new { correspondent = "Telefonica Nord" });
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
         Assert.True((await JsonAsync(unknown)).GetProperty("errors").TryGetProperty("correspondent", out _));
-        var made = await JsonAsync(await PatchAsync(client, s.Letter, new { correspondent = "Telefonica Nord", type = "Mahnung", addTags = new[] { "Neu" }, createNames = true }));
+        var made = await JsonAsync(await PatchAsync(client, s.Letter, new { correspondent = "Telefonica Nord", addTags = new[] { "Neu" }, createNames = true }));
         Assert.Equal("Telefonica Nord", made.GetProperty("correspondent").GetProperty("name").GetString());
-        Assert.Equal("Mahnung", made.GetProperty("documentType").GetProperty("name").GetString());
+        Assert.Equal("Rechnung", made.GetProperty("documentType").GetProperty("name").GetString());
         Assert.Contains(made.GetProperty("tags").EnumerateArray(), tag => tag.GetProperty("name").GetString() == "Neu");
+
+        // document types are the administrators' (System): createNames does not make one for Alice, as the browser does not
+        var typeRefused = await PatchAsync(client, s.Letter, new { type = "Nebenkostenabrechnung", createNames = true });
+        Assert.Equal(HttpStatusCode.Forbidden, typeRefused.StatusCode);
+        Assert.True((await JsonAsync(typeRefused)).GetProperty("errors").TryGetProperty("type", out _));
 
         // a project is never made, null removes
         Assert.Equal(HttpStatusCode.BadRequest, (await PatchAsync(client, s.Letter, new { project = "Umzug", createNames = true })).StatusCode);
@@ -145,7 +151,7 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
         Assert.Equal(JsonValueKind.Null, cleared.GetProperty("correspondent").ValueKind);
 
         // what is not sent stays
-        Assert.Equal("Mahnung", cleared.GetProperty("documentType").GetProperty("name").GetString());
+        Assert.Equal("Rechnung", cleared.GetProperty("documentType").GetProperty("name").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await PatchAsync(client, s.Letter, new { title = "  " })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await PatchAsync(client, s.Letter, new { date = "14.03.2025" })).StatusCode);
     }

@@ -1376,4 +1376,26 @@
   <data name="{0} on &quot;{1}&quot; is connected. You can go back to the app." xml:space="preserve"><value>{0} auf „{1}“ ist verbunden. Sie können zur App zurückkehren.</value></data>
   <data name="{0} on &quot;{1}&quot; was not connected." xml:space="preserve"><value>{0} auf „{1}“ wurde nicht verbunden.</value></data>
   <data name="You have {0} connected apps already: disconnect one you no longer use." xml:space="preserve"><value>Sie haben schon {0} verbundene Apps: Trennen Sie eine, die Sie nicht mehr nutzen.</value></data>
+  <data name="A storage location is taken when the document is confirmed (review: reviewed) or while its file waits in the staging area." xml:space="preserve"><value>Ein Speicherort wird beim Bestätigen übernommen (review: reviewed) oder solange die Datei im Zwischenspeicher wartet.</value></data>
+  <data name="Archive numbers are switched off (System → Archive numbers)." xml:space="preserve"><value>Archivnummern sind ausgeschaltet (System → Archivnummern).</value></data>
+  <data name="Document types are managed by administrators." xml:space="preserve"><value>Dokumenttypen verwalten Administratoren.</value></data>
+  <data name="Only a document in the inbox can be confirmed: put an ignored one back first (review: pending)." xml:space="preserve"><value>Nur ein Dokument im Eingang kann bestätigt werden: Holen Sie ein ignoriertes zuerst zurück (review: pending).</value></data>
+  <data name="Only a document in the inbox can be ignored." xml:space="preserve"><value>Nur ein Dokument im Eingang kann ignoriert werden.</value></data>
+  <data name="Only an administrator may do this." xml:space="preserve"><value>Das dürfen nur Administratoren.</value></data>
+  <data name="Only its owner or an administrator may change this." xml:space="preserve"><value>Das dürfen nur der Eigentümer oder Administratoren ändern.</value></data>
+  <data name="Only the owner of a document (or an administrator) may restore it." xml:space="preserve"><value>Nur der Eigentümer eines Dokuments (oder Administratoren) darf es wiederherstellen.</value></data>
+  <data name="Only the owner of a document (or an administrator) may share it." xml:space="preserve"><value>Nur der Eigentümer eines Dokuments (oder Administratoren) darf es freigeben.</value></data>
+  <data name="Send since: the moment of the last call (ISO 8601)." xml:space="preserve"><value>Senden Sie since: den Zeitpunkt des letzten Abrufs (ISO 8601).</value></data>
+  <data name="The document cannot be restored: its file was deleted with it." xml:space="preserve"><value>Das Dokument kann nicht wiederhergestellt werden: Seine Datei wurde mit ihm gelöscht.</value></data>
+  <data name="The link would have expired already: expires lies in the past." xml:space="preserve"><value>Der Link wäre schon abgelaufen: expires liegt in der Vergangenheit.</value></data>
+  <data name="The text recognition of this document is not waiting to be started: only a found file that was never read is." xml:space="preserve"><value>Die Texterkennung dieses Dokuments wartet nicht auf ihren Start: Das tut nur eine gefundene Datei, die noch nie gelesen wurde.</value></data>
+  <data name="There is no such document in the bin (or you may not see it)." xml:space="preserve"><value>Dieses Dokument gibt es im Papierkorb nicht (oder Sie dürfen es nicht sehen).</value></data>
+  <data name="There is no such entry (or you may not see it)." xml:space="preserve"><value>Diesen Eintrag gibt es nicht (oder Sie dürfen ihn nicht sehen).</value></data>
+  <data name="There is no such entry on the blocklist." xml:space="preserve"><value>Diesen Eintrag gibt es auf der Sperrliste nicht.</value></data>
+  <data name="There is no such share link (or you may not see it)." xml:space="preserve"><value>Diesen Freigabe-Link gibt es nicht (oder Sie dürfen ihn nicht sehen).</value></data>
+  <data name="There is no such storage location." xml:space="preserve"><value>Diesen Speicherort gibt es nicht.</value></data>
+  <data name="filingMode is keep or refile." xml:space="preserve"><value>filingMode ist keep oder refile.</value></data>
+  <data name="filingMode only goes with review: reviewed." xml:space="preserve"><value>filingMode gibt es nur zusammen mit review: reviewed.</value></data>
+  <data name="view is web or api." xml:space="preserve"><value>view ist web oder api.</value></data>
+  <data name="review is &quot;reviewed&quot;, &quot;pending&quot; or &quot;ignored&quot;." xml:space="preserve"><value>review ist „reviewed“, „pending“ oder „ignored“.</value></data>
 </root>

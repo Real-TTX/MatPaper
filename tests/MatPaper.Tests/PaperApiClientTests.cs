@@ -47,7 +47,8 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
             var admin = await db.Users.SingleAsync(u => u.Username == PaperFactory.AdminUser);
             var now = DateTime.UtcNow;
 
-            var root = Path.Combine(Path.GetTempPath(), "matpaper-location-" + Guid.NewGuid().ToString("N"));
+            // inside the data folder of the factory, which goes with it
+            var root = Path.Combine(site.DataFolder, "locations", "archiv");
             Directory.CreateDirectory(root);
             var location = new StorageLocation
             {

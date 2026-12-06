@@ -29,6 +29,7 @@ public class AppDbContext : DbContext
     public DbSet<ShareLink> ShareLinks => Set<ShareLink>();
     public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
+    public DbSet<DeviceLink> DeviceLinks => Set<DeviceLink>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -55,6 +56,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ShareLink>().ToTable("ShareLink");
         modelBuilder.Entity<Connection>().ToTable("Connection");
         modelBuilder.Entity<ApiKey>().ToTable("ApiKey");
+        modelBuilder.Entity<DeviceLink>().ToTable("DeviceLink");
 
         // A key is looked up by its prefix, then its hash is compared.
         modelBuilder.Entity<ApiKey>(entity =>
@@ -64,7 +66,21 @@ public class AppDbContext : DbContext
             entity.Property(k => k.Name).HasMaxLength(100);
             entity.Property(k => k.KeyPrefix).HasMaxLength(20);
             entity.Property(k => k.KeyHash).HasMaxLength(64);
+            entity.Property(k => k.Client).HasMaxLength(40);
+            entity.Property(k => k.DeviceName).HasMaxLength(120);
             entity.HasOne(k => k.User).WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // A device finds its sign-in by the hash of its code, the confirm page by the code the person types.
+        modelBuilder.Entity<DeviceLink>(entity =>
+        {
+            entity.HasIndex(d => d.DeviceCodeHash).IsUnique();
+            entity.HasIndex(d => d.UserCode);
+            entity.Property(d => d.DeviceCodeHash).HasMaxLength(64);
+            entity.Property(d => d.UserCode).HasMaxLength(9);
+            entity.Property(d => d.Client).HasMaxLength(40);
+            entity.Property(d => d.DeviceName).HasMaxLength(120);
+            entity.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<User>()

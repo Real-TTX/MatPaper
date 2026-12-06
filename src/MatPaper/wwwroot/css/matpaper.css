@@ -423,3 +423,5 @@ html.mp-has-scanner, html.mp-has-scanner body { background: black; }
 .mp-newkey { flex-wrap: wrap; gap: var(--mat-space-2); align-items: center; }
 .mp-newkey__value { padding: var(--mat-space-1) var(--mat-space-2); border-radius: var(--mat-radius-sm); background: var(--mat-surface); overflow-wrap: anywhere; user-select: all; }
 .mp-code-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The code of the sign-in of a device (Account → Connected apps → Link): big enough to compare with what the app shows. */
+.mp-device-code { margin: 0; padding: var(--mat-space-3); border-radius: var(--mat-radius); background: var(--mat-surface-2); font-family: var(--mat-mono); font-size: var(--mat-fs-3xl); font-weight: 600; letter-spacing: .12em; text-align: center; user-select: all; }

@@ -146,7 +146,8 @@ sign-in page.
   inbox and document list show it, the list adds up whatever the filter finds (per currency, with the count of documents
   without an amount) and exports it as a ZIP (files, XML, a table) or a CSV table
 - **API and MCP server** with personal keys (Account → API): documents, invoice data, sums, export and upload for programs
-  ([docs/API.md](docs/API.md)), and the same for AI assistants ([docs/MCP.md](docs/MCP.md))
+  ([docs/API.md](docs/API.md)), and the same for AI assistants ([docs/MCP.md](docs/MCP.md)); apps such as ThixPaper sign their device in
+  through the browser (Account → Connected apps)
 - **Metadata files** (`.matpaper.json`) next to the documents, so an archive can be read back into a
   fresh database
 - Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks
@@ -465,6 +466,11 @@ person sees.
 
 Both take only the key in `Authorization: Bearer`, never the cookie of the browser and never `MAT_API_KEY` (that one is for the
 platform's `/api` above, which knows no person).
+
+A desktop app (ThixPaper) signs its device in through the browser instead of asking for a pasted key (docs/API.md, "Signing in a
+device"): `POST /api/v1/device/start` gives it a code, the person allows it on `/Account/Apps/Link` (behind the normal sign-in, also
+through MatIdentity), and `POST /api/v1/device/poll` hands the app a key of its own once. Those keys are listed and disconnected under
+**Account → Connected apps** (`/Account/Apps`), not on the API page.
 
 ## Tests
 

@@ -1,0 +1,55 @@
+@page "/Account/Apps/Link"
+@model MatPaper.Pages.Account.AppLinkModel
+@{
+    // Account pages default to the sign-in layout; this one belongs in the app shell.
+    Layout = "_Layout";
+    ViewData["Breadcrumb"] = L["Connected apps"].Value + " / " + L["Connect a device"].Value;
+    ViewData["BreadcrumbLiteral"] = true;
+    ViewData["Width"] = "narrow";
+    var device = Model.Device;
+}
+
+<div class="mat-stack">
+    @if (device is not null)
+    {
+        <form method="post" class="mat-form" novalidate>
+            <partial name="_ValidationSummary" />
+            <input type="hidden" name="Code" value="@device.UserCode" />
+            <div class="mat-card">
+                <div class="mat-card__head">
+                    <mp-icon name="monitor" />
+                    <h2 class="mat-card__title">@L["Allow {0} on \"{1}\"?", device.AppName, device.DeviceName]</h2>
+                </div>
+                <div class="mat-card__body mat-stack">
+                    <p class="mp-device-code" aria-label='@L["Code"]'>@device.UserCode</p>
+                    <p>@L["Allow it only if the app shows exactly this code."]</p>
+                    <p class="mat-hint">@L["The app may then see and change what you may see and change in MatPaper, until you disconnect it under Connected apps."]</p>
+                </div>
+            </div>
+            <mp-button-row>
+                <mp-button variant="primary" icon="check" handler="Allow">@L["Allow"]</mp-button>
+                <mp-button variant="secondary" icon="x" handler="Deny">@L["Deny"]</mp-button>
+            </mp-button-row>
+        </form>
+    }
+    else
+    {
+        <form method="get" class="mat-form" novalidate>
+            <partial name="_ValidationSummary" />
+            <div class="mat-card">
+                <div class="mat-card__head">
+                    <mp-icon name="key" />
+                    <h2 class="mat-card__title">@L["Connect a device"]</h2>
+                </div>
+                <div class="mat-card__body mat-stack">
+                    <p class="mat-hint">@L["Type the code the app shows, for example WXYZ-1234."]</p>
+                    <mp-field asp-for="Code" label='@L["Code"]' required="true" maxlength="12" autocomplete="off" mono="true" />
+                </div>
+            </div>
+            <mp-button-row>
+                <mp-button variant="primary" icon="arrow-right">@L["Next"]</mp-button>
+                <mp-button variant="secondary" href="/Account/Apps">@L["Back"]</mp-button>
+            </mp-button-row>
+        </form>
+    }
+</div>

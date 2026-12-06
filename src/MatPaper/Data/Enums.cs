@@ -126,3 +126,19 @@ public enum TaskRunState
     /// <summary>Stopped by a user while it was running (or before it started).</summary>
     Cancelled = 3
 }
+
+/// <summary>Where the sign-in of a device stands (<see cref="DeviceLink"/>).</summary>
+public enum DeviceLinkState
+{
+    /// <summary>Waits for the person in the browser.</summary>
+    Pending = 0,
+
+    /// <summary>Allowed: the next poll of the app gets its key.</summary>
+    Approved = 1,
+
+    /// <summary>The person said no.</summary>
+    Denied = 2,
+
+    /// <summary>The app fetched its key; the link is used up.</summary>
+    Done = 3
+}

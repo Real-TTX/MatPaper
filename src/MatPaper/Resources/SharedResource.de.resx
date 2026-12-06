@@ -1352,7 +1352,28 @@
   <data name="Your keys" xml:space="preserve"><value>Ihre Schlüssel</value></data>
   <data name="Your new key, shown only this once:" xml:space="preserve"><value>Ihr neuer Schlüssel, nur dieses eine Mal angezeigt:</value></data>
   <data name="e.g. MatBill or Claude" xml:space="preserve"><value>z. B. MatBill oder Claude</value></data>
-  <data name="never" xml:space="preserve"><value>nie</value></data>
-  <data name="none" xml:space="preserve"><value>keiner</value></data>
   <data name="{0} of {1} documents with an amount" xml:space="preserve"><value>{0} von {1} Dokumenten mit Betrag</value></data>
+  <data name="unknown device" xml:space="preserve"><value>unbekanntes Gerät</value></data>
+  <data name="The device is not allowed yet: the person has to confirm it in the browser." xml:space="preserve"><value>Das Gerät ist noch nicht erlaubt: Die Person muss es im Browser bestätigen.</value></data>
+  <data name="The sign-in was denied, has expired or is finished already. Start it again." xml:space="preserve"><value>Die Anmeldung wurde abgelehnt, ist abgelaufen oder schon abgeschlossen. Starten Sie sie neu.</value></data>
+  <data name="Send the request as JSON (Content-Type: application/json)." xml:space="preserve"><value>Senden Sie die Anfrage als JSON (Content-Type: application/json).</value></data>
+  <data name="Connected apps" xml:space="preserve"><value>Verbundene Apps</value></data>
+  <data name="Apps such as ThixPaper sign in here in the browser. A connected app sees and changes what you may see and change. Disconnect an app you no longer use: it loses its access at once." xml:space="preserve"><value>Apps wie ThixPaper melden sich hier im Browser an. Eine verbundene App sieht und ändert, was Sie sehen und ändern dürfen. Trennen Sie eine App, die Sie nicht mehr nutzen: Sie verliert sofort den Zugang.</value></data>
+  <data name="No app is connected. Sign in from the app (ThixPaper) and allow it here." xml:space="preserve"><value>Keine App ist verbunden. Melden Sie sich in der App (ThixPaper) an und erlauben Sie sie hier.</value></data>
+  <data name="Device" xml:space="preserve"><value>Gerät</value></data>
+  <data name="Connected since" xml:space="preserve"><value>Verbunden seit</value></data>
+  <data name="Disconnect" xml:space="preserve"><value>Trennen</value></data>
+  <data name="Disconnect {0} on &quot;{1}&quot;? The app loses its access at once and has to be signed in again." xml:space="preserve"><value>{0} auf „{1}“ trennen? Die App verliert sofort den Zugang und muss neu angemeldet werden.</value></data>
+  <data name="&quot;{0}&quot; was disconnected: the app no longer has access." xml:space="preserve"><value>„{0}“ wurde getrennt: Die App hat keinen Zugang mehr.</value></data>
+  <data name="Connect a device" xml:space="preserve"><value>Gerät verbinden</value></data>
+  <data name="Allow {0} on &quot;{1}&quot;?" xml:space="preserve"><value>{0} auf „{1}“ erlauben?</value></data>
+  <data name="Allow it only if the app shows exactly this code." xml:space="preserve"><value>Erlauben Sie es nur, wenn die App genau diesen Code zeigt.</value></data>
+  <data name="The app may then see and change what you may see and change in MatPaper, until you disconnect it under Connected apps." xml:space="preserve"><value>Die App darf dann in MatPaper sehen und ändern, was Sie sehen und ändern dürfen – bis Sie sie unter „Verbundene Apps“ trennen.</value></data>
+  <data name="Allow" xml:space="preserve"><value>Erlauben</value></data>
+  <data name="Deny" xml:space="preserve"><value>Ablehnen</value></data>
+  <data name="Type the code the app shows, for example WXYZ-1234." xml:space="preserve"><value>Geben Sie den Code ein, den die App zeigt, zum Beispiel WXYZ-1234.</value></data>
+  <data name="This code is unknown or has expired. Check it, or start the sign-in in the app again." xml:space="preserve"><value>Dieser Code ist unbekannt oder abgelaufen. Prüfen Sie ihn oder starten Sie die Anmeldung in der App neu.</value></data>
+  <data name="{0} on &quot;{1}&quot; is connected. You can go back to the app." xml:space="preserve"><value>{0} auf „{1}“ ist verbunden. Sie können zur App zurückkehren.</value></data>
+  <data name="{0} on &quot;{1}&quot; was not connected." xml:space="preserve"><value>{0} auf „{1}“ wurde nicht verbunden.</value></data>
+  <data name="You have {0} connected apps already: disconnect one you no longer use." xml:space="preserve"><value>Sie haben schon {0} verbundene Apps: Trennen Sie eine, die Sie nicht mehr nutzen.</value></data>
 </root>

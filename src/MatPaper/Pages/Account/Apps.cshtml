@@ -1,0 +1,51 @@
+@page
+@model MatPaper.Pages.Account.AppsModel
+@using MatPaper.Api
+@{
+    // Account pages default to the sign-in layout; this one belongs in the app shell.
+    Layout = "_Layout";
+    ViewData["Breadcrumb"] = L["Connected apps"].Value;
+    ViewData["BreadcrumbLiteral"] = true;
+    ViewData["Width"] = "narrow";
+}
+
+<div class="mat-stack">
+    <partial name="_AccountTabs" model='"apps"' />
+
+    <p class="mat-hint">@L["Apps such as ThixPaper sign in here in the browser. A connected app sees and changes what you may see and change. Disconnect an app you no longer use: it loses its access at once."]</p>
+
+    <mp-table item-count="Model.Items.Count" empty-text='@L["No app is connected. Sign in from the app (ThixPaper) and allow it here."]' caption='@L["Connected apps"]'>
+        <thead>
+            <tr>
+                <th scope="col">@L["Device"]</th>
+                <th scope="col" class="mat-hide-sm">@L["Connected since"]</th>
+                <th scope="col">@L["Last used"]</th>
+                <th scope="col"><span class="mat-sr-only">@L["Actions"]</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var a in Model.Items)
+            {
+                <tr>
+                    <td>
+                        <div class="mat-table__name">
+                            <mp-icon name="monitor" />
+                            <span><strong>@a.DeviceName</strong><small>@a.AppName</small></span>
+                        </div>
+                    </td>
+                    <td class="mat-hide-sm">@Fmt.DateTime(a.Connected)</td>
+                    <td>@(a.LastUsed is null ? L["never"].Value : Fmt.DateTime(a.LastUsed))</td>
+                    <td class="mat-table__cell-actions">
+                        <div class="mat-table__actions">
+                            <form method="post" asp-page-handler="Disconnect" class="mp-contents">
+                                <input type="hidden" name="id" value="@a.Id" />
+                                <mp-icon-button icon="x-circle" label='@L["Disconnect"]' type="submit"
+                                                confirm='@L["Disconnect {0} on \"{1}\"? The app loses its access at once and has to be signed in again.", a.AppName, a.DeviceName]' confirm-ok='@L["Disconnect"]' />
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </mp-table>
+</div>

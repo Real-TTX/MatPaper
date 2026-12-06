@@ -12,7 +12,8 @@ namespace MatPaper.Pages.Account;
 /// <summary>
 /// The person's own keys for the API and the MCP server (docs/API.md, docs/MCP.md): make one (shown once, then only its start is kept in
 /// view), see when each was last used, revoke it. A key sees and may do exactly what its person sees and may do; "may write" adds changing
-/// amounts and tags and adding documents.
+/// amounts and tags and adding documents. The keys apps got through the sign-in of a device (<see cref="ApiKey.Client"/>) are under Connected apps
+/// and count against a limit of their own.
 /// </summary>
 [Authorize]
 public class ApiModel : PageModel
@@ -74,7 +75,7 @@ public class ApiModel : PageModel
             ModelState.AddModelError(nameof(Name), _l["At most 100 characters."]);
         }
 
-        if (await _db.ApiKeys.CountAsync(k => k.UserId == userId && k.RevokedDate == null, ct) >= MaxKeys)
+        if (await _db.ApiKeys.CountAsync(k => k.UserId == userId && k.Client == null && k.RevokedDate == null, ct) >= MaxKeys)
         {
             ModelState.AddModelError(nameof(Name), _l["You have {0} keys already: revoke one you no longer use.", MaxKeys]);
         }
@@ -117,7 +118,7 @@ public class ApiModel : PageModel
             return Challenge();
         }
 
-        var key = await _db.ApiKeys.FirstOrDefaultAsync(k => k.Id == id && k.UserId == userId && k.RevokedDate == null, ct);
+        var key = await _db.ApiKeys.FirstOrDefaultAsync(k => k.Id == id && k.UserId == userId && k.Client == null && k.RevokedDate == null, ct);
         if (key is not null)
         {
             key.RevokedDate = DateTime.UtcNow;
@@ -134,7 +135,7 @@ public class ApiModel : PageModel
     {
         var userId = _currentUser.UserId;
         Keys = await _db.ApiKeys.AsNoTracking()
-            .Where(k => k.UserId == userId)
+            .Where(k => k.UserId == userId && k.Client == null)
             .OrderBy(k => k.RevokedDate != null)
             .ThenByDescending(k => k.CreateDate)
             .Select(k => new KeyRow(k.Id, k.Name, k.KeyPrefix, k.CanWrite, k.CreateDate, k.LastUsedDate, k.RevokedDate))

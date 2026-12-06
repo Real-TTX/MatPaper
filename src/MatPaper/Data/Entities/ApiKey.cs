@@ -3,6 +3,8 @@ namespace MatPaper.Data;
 /// <summary>
 /// A personal key for the API (<c>/api/v1</c>) and the MCP server (<c>/mcp</c>): it acts as its user, with the user's rights, and sees exactly
 /// what the user sees. Only the SHA-256 of the key is kept; <see cref="KeyPrefix"/> is the start of the key, so the user can tell keys apart.
+/// A key with a <see cref="Client"/> was made by the sign-in of a device (an app such as ThixPaper, <see cref="DeviceLink"/>): it is listed under
+/// Account → Connected apps, not under Account → API.
 /// </summary>
 public class ApiKey : BaseEntity
 {
@@ -21,6 +23,12 @@ public class ApiKey : BaseEntity
     public bool CanWrite { get; set; }
 
     public DateTime? LastUsedDate { get; set; }
+
+    /// <summary>The app whose device sign-in made the key ("thixpaper"); null for a personal key made on the API page.</summary>
+    public string? Client { get; set; }
+
+    /// <summary>The name of the device the app runs on ("ANNA-PC"), set with <see cref="Client"/>.</summary>
+    public string? DeviceName { get; set; }
 
     /// <summary>Set when the key was revoked: it no longer works, but stays in the list as a record.</summary>
     public DateTime? RevokedDate { get; set; }

@@ -1,7 +1,10 @@
+using System.Text.Json;
+using System.Threading.RateLimiting;
 using MatPaper.Data;
 using MatPaper.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Primitives;
 using Microsoft.OpenApi;
 
@@ -77,9 +80,18 @@ public static class PaperApi
 {
     public const string Version = "v1";
 
+    /// <summary>The rate limit of <c>POST /api/v1/device/start</c> (anonymous): a few sign-ins a minute per caller address.</summary>
+    public const string DeviceStartRateLimit = "matpaper-device-start";
+
+    private const string DevicePath = "/api/" + Version + "/device";
+
     public static IServiceCollection AddPaperApi(this IServiceCollection services)
     {
         services.AddScoped<DocumentApiService>();
+        services.AddScoped<DeviceSignInService>();
+        services.AddRateLimiter(limiter => limiter.AddPolicy(DeviceStartRateLimit, http => RateLimitPartition.GetFixedWindowLimiter(
+            http.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         services.AddOpenApi(Version, options =>
         {
             options.ShouldInclude = description => description.GroupName == Version;
@@ -90,7 +102,8 @@ public static class PaperApi
                     Title = "MatPaper API",
                     Version = Version,
                     Description = "Documents, their invoice data, sums and export for the person a key belongs to. Send a personal key "
-                        + "(Account → API) as `Authorization: Bearer mp_…`. Read docs/API.md for the filters and a sync recipe.",
+                        + "(Account → API) as `Authorization: Bearer mp_…`, or let an app get one through the sign-in of a device (device/start, device/poll). "
+                        + "Read docs/API.md for the filters and a sync recipe.",
                 };
                 document.Components ??= new OpenApiComponents();
                 document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
@@ -101,6 +114,19 @@ public static class PaperApi
                     Description = "A personal key of MatPaper (mp_…), made under Account → API.",
                 };
                 document.Security = [new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("bearer", document)] = [] }];
+
+                // the sign-in of a device comes before there is a key
+                foreach (var (path, item) in document.Paths ?? [])
+                {
+                    if (path.StartsWith(DevicePath + "/", StringComparison.Ordinal) && item.Operations is { } operations)
+                    {
+                        foreach (var operation in operations.Values)
+                        {
+                            operation.Security = [new OpenApiSecurityRequirement()];
+                        }
+                    }
+                }
+
                 return Task.CompletedTask;
             });
         });
@@ -110,6 +136,36 @@ public static class PaperApi
     public static void MapPaperApi(this WebApplication app)
     {
         app.MapOpenApi("/api/{documentName}/openapi.json").AllowAnonymous();
+
+        // The sign-in of a device in the browser (docs/API.md, "Signing in a device"): before there is a key, so anonymous.
+        var device = app.MapGroup(DevicePath)
+            .WithGroupName(Version)
+            .AllowAnonymous()
+            .DisableAntiforgery()
+            .AddEndpointFilter(Refusals);
+
+        device.MapPost("/start", async (HttpRequest request, DeviceSignInService devices, IStringLocalizer<SharedResource> l, CancellationToken ct) =>
+                await devices.StartAsync(await BodyAsync<DeviceStartInput>(request, l, ct), ct))
+            .RequireRateLimiting(DeviceStartRateLimit)
+            .AddOpenApiOperationTransformer(JsonBody<DeviceStartInput>)
+            .Produces<DeviceStartAnswer>()
+            .WithSummary("Start the sign-in of a device (no key): show userCode, open verificationUrl, then poll with deviceCode every interval seconds.");
+
+        device.MapPost("/poll", async (HttpRequest request, DeviceSignInService devices, IStringLocalizer<SharedResource> l, CancellationToken ct) =>
+            {
+                var result = await devices.PollAsync((await BodyAsync<DevicePollInput>(request, l, ct)).DeviceCode, ct);
+                return result.State switch
+                {
+                    DevicePollState.Granted => Results.Ok(result.Answer),
+                    DevicePollState.Waiting => throw new ApiException(StatusCodes.Status428PreconditionRequired, string.Empty,
+                        l["The device is not allowed yet: the person has to confirm it in the browser."].Value),
+                    _ => throw new ApiException(StatusCodes.Status400BadRequest, string.Empty,
+                        l["The sign-in was denied, has expired or is finished already. Start it again."].Value),
+                };
+            })
+            .AddOpenApiOperationTransformer(JsonBody<DevicePollInput>)
+            .Produces<DeviceTokenAnswer>()
+            .WithSummary("Ask whether the person allowed the device: 428 while waiting, 200 with the key once, 400 when denied, expired, unknown or fetched already.");
 
         var api = app.MapGroup("/api/" + Version)
             .WithGroupName(Version)
@@ -253,6 +309,35 @@ public static class PaperApi
         api.MapGet("/tags", async (DocumentApiService documents, CancellationToken ct) => await documents.TagsAsync(ct));
         api.MapGet("/projects", async (DocumentApiService documents, CancellationToken ct) => await documents.ProjectsAsync(ct));
     }
+
+    /// <summary>The JSON body of a request; a missing or broken one is a 400 in the form of the API.</summary>
+    private static async Task<T> BodyAsync<T>(HttpRequest request, IStringLocalizer<SharedResource> l, CancellationToken ct)
+        where T : class
+    {
+        try
+        {
+            if (request.HasJsonContentType() && await request.ReadFromJsonAsync<T>(JsonSerializerOptions.Web, ct) is { } body)
+            {
+                return body;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        throw new ApiException(StatusCodes.Status400BadRequest, string.Empty, l["Send the request as JSON (Content-Type: application/json)."].Value);
+    }
+
+    /// <summary>
+    /// Describes the JSON body that <see cref="BodyAsync{T}"/> reads (not <c>Accepts</c>: that one makes routing answer another content type with a 415
+    /// that has no endpoint of its own, so it would end at the sign-in page instead of a 400 of the API).
+    /// </summary>
+    private static async Task JsonBody<T>(OpenApiOperation operation, Microsoft.AspNetCore.OpenApi.OpenApiOperationTransformerContext context, CancellationToken ct)
+        => operation.RequestBody = new OpenApiRequestBody
+        {
+            Required = true,
+            Content = new Dictionary<string, OpenApiMediaType> { ["application/json"] = new() { Schema = await context.GetOrCreateSchemaAsync(typeof(T), null, ct) } },
+        };
 
     /// <summary>The values of a repeated field, without empty ones.</summary>
     internal static string[] Values(StringValues? values) => (values ?? StringValues.Empty).Where(v => !string.IsNullOrWhiteSpace(v)).Select(v => v!).ToArray();

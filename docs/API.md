@@ -14,7 +14,8 @@ The machine-readable description is served without a key at **`/api/v1/openapi.j
 
 **Account → API** makes a key: a name ("MatBill") and whether it **may write**. The key (`mp_` and 43 characters) is shown once;
 MatPaper keeps only its SHA-256, so a lost key is replaced, not shown again. The list shows when each key was last used; *Revoke*
-ends it at once. A key of a deactivated user stops working. Up to 20 active keys per person.
+ends it at once. A key of a deactivated user stops working. Up to 20 active keys per person. An app such as ThixPaper does not need a
+pasted key: it signs its device in through the browser (below) and gets a key of its own.
 
 ```http
 GET /api/v1/me
@@ -35,6 +36,50 @@ correspondent, type, project, archive number and review; `delete` – DELETE of 
   name), `401` (no key, a wrong or revoked one), `403` (a read key tried to write; the person may read the document but not change it),
   `404` (no such document, or one the person may not see: the API does not tell the two apart), `409` (the amounts of an e-invoice),
   `502` (the storage location of a file cannot be reached).
+
+## Signing in a device
+
+A desktop app (ThixPaper) gets its key without a password or a pasted key, in the way of RFC 8628. The two calls take no key.
+
+1. The app calls `POST /api/v1/device/start` and shows the `userCode`; it opens `verificationUrl` in the browser.
+
+   ```http
+   POST /api/v1/device/start
+   Content-Type: application/json
+
+   { "client": "thixpaper", "deviceName": "ANNA-PC" }
+   ```
+
+   ```json
+   { "deviceCode": "Qm9…43 characters", "userCode": "WXYZ-1234",
+     "verificationUrl": "https://matpaper.example.com/Account/Apps/Link?code=WXYZ-1234", "interval": 5, "expiresIn": 600 }
+   ```
+
+   `client` is cut to 40 characters, `deviceName` to 120 (control characters removed); empty, they are `app` and "unknown device".
+   `deviceCode` (32 random bytes, base64url) is the app's secret. `verificationUrl` is at the public address of MatPaper (`MAT_PUBLIC_URL`,
+   `MATPAPER_PUBLIC_URL` or System → Settings, as for the OAuth redirect; without one, the address of the request). The call is rate limited
+   (20 a minute per caller address, then `429`).
+2. The person signs in as always (also through MatIdentity; the address with the code comes back after it), sees the code and the name of the
+   device and chooses **Erlauben** or **Ablehnen**. Without a code, or with an unknown or expired one, the page asks for the code (case and the dash
+   do not matter). The decision leads to **Account → Verbundene Apps**.
+3. The app polls every `interval` seconds:
+
+   ```http
+   POST /api/v1/device/poll
+   Content-Type: application/json
+
+   { "deviceCode": "Qm9…" }
+   ```
+
+   - **428** `{"errors": {"": "…"}}` while the person has not decided;
+   - **200** `{ "token": "mp_…", "accountName": "Anna Beispiel" }` exactly once after *Erlauben*;
+   - **400** `{"errors": {"": "…"}}` when it was denied, has expired (10 minutes), is unknown or the token was fetched already.
+
+The token **is** a personal key of the API (`mp_…`) that may write, named "ThixPaper · ANNA-PC" (`keyName` of `/me`): everything above works
+with it unchanged, and the person's own rights limit it as for every key. Only the SHA-256 of the device code and of the key are kept.
+**Account → Verbundene Apps** (`/Account/Apps`) lists the connected devices (app, device, connected since, last used) and disconnects them at once
+(the key is revoked); they do not appear under Account → API and do not count against its 20 keys (up to 20 connected apps of their own). Signing
+in again with the same app on the same device replaces its earlier key.
 
 ## Documents
 

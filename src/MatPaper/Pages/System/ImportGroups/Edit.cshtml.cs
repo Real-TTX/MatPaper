@@ -11,25 +11,19 @@ namespace MatPaper.Pages.System.ImportGroups;
 /// <summary>
 /// An import group: a target and a schedule shared by several rules, and the order they run in
 /// (top rule first). Rules are added from the rule's own editor or taken in from the single rules here.
+/// Checks, saving and the actions live in <see cref="ImportGroupService"/> (shared with the API).
 /// </summary>
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    private readonly TaskTriggerQueue _tasks;
-    private readonly CurrentUser _currentUser;
+    private readonly ImportGroupService _groups;
     private readonly IStringLocalizer<SharedResource> _l;
-    private readonly ImportBrowser _browser;
-    private readonly ImportRunner _runner;
 
-    public EditModel(AppDbContext db, TaskTriggerQueue tasks, CurrentUser currentUser, IStringLocalizer<SharedResource> l,
-        ImportBrowser browser, ImportRunner runner)
+    public EditModel(AppDbContext db, ImportGroupService groups, IStringLocalizer<SharedResource> l)
     {
         _db = db;
-        _tasks = tasks;
-        _currentUser = currentUser;
+        _groups = groups;
         _l = l;
-        _browser = browser;
-        _runner = runner;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -43,23 +37,9 @@ public class EditModel : PageModel
 
     public bool IsEdit => Id != 0;
 
-    public class InputModel
+    /// <summary>The fields of the group (<see cref="ImportGroupForm"/>, shared with the API).</summary>
+    public class InputModel : ImportGroupForm
     {
-        public string Name { get; set; } = string.Empty;
-        public bool IsEnabled { get; set; } = true;
-        public string? CronExpression { get; set; }
-        public long? StorageLocationId { get; set; }
-        public long? OwnerUserId { get; set; }
-        public bool IsCommon { get; set; }
-        public bool SkipInbox { get; set; }
-        public long? ProjectId { get; set; }
-
-        public int? SourceType { get; set; }
-        public long? MailConnectionId { get; set; }
-        public long? SmbConnectionId { get; set; }
-        public string? SourceShare { get; set; }
-        public string? SourcePath { get; set; }
-        public string? MailFolder { get; set; }
     }
 
     public record Member(long Id, string Name, ImportTaskType Type, bool IsEnabled, TaskRunState? LastState, DateTime? LastStartedAt);
@@ -87,30 +67,14 @@ public class EditModel : PageModel
         SetBreadcrumb();
         if (IsEdit)
         {
-            var group = await _db.ImportGroups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == Id && g.UpdateState != UpdateState.Deleted);
+            var group = await _groups.FindAsync(Id);
             if (group is null)
             {
                 return NotFound();
             }
 
-            Input = new InputModel
-            {
-                Name = group.Name,
-                IsEnabled = group.IsEnabled,
-                CronExpression = group.CronExpression,
-                StorageLocationId = group.StorageLocationId,
-                OwnerUserId = group.OwnerUserId,
-                IsCommon = group.IsCommon,
-                SkipInbox = group.SkipInbox,
-                ProjectId = group.ProjectId,
-                SourceType = group.SourceType is ImportTaskType st ? (int)st : null,
-                MailConnectionId = group.SourceType is ImportTaskType.Imap or ImportTaskType.Pop3 ? group.SourceConnectionId : null,
-                SmbConnectionId = group.SourceType == ImportTaskType.Smb ? group.SourceConnectionId : null,
-                SourceShare = group.SourceShare,
-                SourcePath = group.SourceType == ImportTaskType.Imap ? null : group.SourcePath,
-                MailFolder = group.SourceType == ImportTaskType.Imap ? group.SourcePath : null
-            };
-            TagIds = ImportGroupDefaults.ParseTagIds(group.TagIds).ToArray();
+            Input = new InputModel();
+            TagIds = ImportGroupService.Load(group, Input);
         }
 
         await LoadAsync();
@@ -121,112 +85,34 @@ public class EditModel : PageModel
     {
         SetBreadcrumb();
 
-        var name = Input.Name?.Trim() ?? string.Empty;
-        if (name.Length == 0)
+        var result = await _groups.SaveAsync(Id, Input, TagIds);
+        if (result.NotFound)
         {
-            ModelState.AddModelError("Input.Name", _l["Name is required."]);
-        }
-        else if (await _db.ImportGroups.AnyAsync(g => g.Id != Id && g.UpdateState != UpdateState.Deleted && g.Name.ToLower() == name.ToLower()))
-        {
-            ModelState.AddModelError("Input.Name", _l["A group with that name already exists."]);
+            return NotFound();
         }
 
-        if (Input.SourceType is int typeValue)
+        if (result.Entity is null)
         {
-            var type = (ImportTaskType)typeValue;
-            if (type is ImportTaskType.Imap or ImportTaskType.Pop3 && Input.MailConnectionId is null)
+            foreach (var (field, message) in result.Errors)
             {
-                ModelState.AddModelError("Input.MailConnectionId", _l["Choose a saved connection."]);
+                ModelState.AddModelError("Input." + field, message);
             }
-            else if (type == ImportTaskType.Smb)
-            {
-                if (Input.SmbConnectionId is null) { ModelState.AddModelError("Input.SmbConnectionId", _l["Choose a saved connection."]); }
-                if (string.IsNullOrWhiteSpace(Input.SourceShare)) { ModelState.AddModelError("Input.SourceShare", _l["Share name is required."]); }
-            }
-            else if (type == ImportTaskType.Filesystem && string.IsNullOrWhiteSpace(Input.SourcePath))
-            {
-                ModelState.AddModelError("Input.SourcePath", _l["Source path is required."]);
-            }
-        }
 
-        if (!ModelState.IsValid)
-        {
             await LoadAsync();
             return Page();
         }
 
-        ImportGroup group;
-        var now = DateTime.UtcNow;
-        if (IsEdit)
-        {
-            group = await _db.ImportGroups.FirstOrDefaultAsync(g => g.Id == Id && g.UpdateState != UpdateState.Deleted) ?? throw new InvalidOperationException();
-            group.UpdateState = UpdateState.Updated;
-        }
-        else
-        {
-            group = new ImportGroup { CreateDate = now, CreateUserId = _currentUser.UserId, UpdateState = UpdateState.Created };
-            _db.ImportGroups.Add(group);
-        }
-
-        group.Name = name;
-        group.IsEnabled = Input.IsEnabled;
-        group.CronExpression = string.IsNullOrWhiteSpace(Input.CronExpression) ? null : Input.CronExpression.Trim();
-        group.StorageLocationId = Input.StorageLocationId;
-        group.OwnerUserId = Input.OwnerUserId;
-        group.IsCommon = Input.IsCommon;
-        group.SkipInbox = Input.SkipInbox;
-        group.ProjectId = Input.ProjectId;
-        group.SourceType = Input.SourceType is int sourceValue ? (ImportTaskType)sourceValue : null;
-        group.SourceConnectionId = group.SourceType switch
-        {
-            ImportTaskType.Imap or ImportTaskType.Pop3 => Input.MailConnectionId,
-            ImportTaskType.Smb => Input.SmbConnectionId,
-            _ => null
-        };
-        group.SourceShare = group.SourceType == ImportTaskType.Smb ? Input.SourceShare?.Trim() : null;
-        group.SourcePath = group.SourceType switch
-        {
-            null => null,
-            ImportTaskType.Imap => Input.MailFolder?.Trim(),
-            _ => Input.SourcePath?.Trim()
-        };
-        group.TagIds = TagIds.Length == 0 ? null : string.Join(",", TagIds.Distinct());
-        group.UpdateDate = now;
-        group.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync();
-
         this.Notify(_l["Saved"].Value);
-        return RedirectToPage("Details", new { id = group.Id });
+        return RedirectToPage("Details", new { id = result.Entity.Id });
     }
 
     // ---- the source: browse (folders, shares, mailbox folders) and test, on what is typed in the form
-
-    private MailImportSettings MailSource() => new()
-    {
-        ConnectionId = Input.MailConnectionId,
-        Folder = string.IsNullOrWhiteSpace(Input.MailFolder) ? "INBOX" : Input.MailFolder.Trim()
-    };
-
-    private SmbImportSettings SmbSource() => new()
-    {
-        ConnectionId = Input.SmbConnectionId,
-        Share = Input.SourceShare?.Trim() ?? string.Empty,
-        Path = Input.SourcePath?.Trim() ?? string.Empty
-    };
 
     public async Task<IActionResult> OnPostBrowseAsync(string scope, string? path, CancellationToken ct)
     {
         try
         {
-            IReadOnlyList<BrowseEntry> entries = scope switch
-            {
-                "mail-folders" => await _browser.ListMailFoldersAsync(MailSource(), null, ct),
-                "smb-shares" => await _browser.ListSmbSharesAsync(SmbSource(), null, ct),
-                "smb-folders" => await _browser.ListSmbFoldersAsync(SmbSource(), null, path, ct),
-                "local-folders" => await _browser.ListLocalFoldersAsync(path, "*", ct),
-                _ => Array.Empty<BrowseEntry>()
-            };
-
+            var entries = await _groups.BrowseAsync(Input, scope, path, ct);
             return new JsonResult(new
             {
                 ok = true,
@@ -246,25 +132,7 @@ public class EditModel : PageModel
     public async Task<IActionResult> OnPostTestAsync(CancellationToken ct)
     {
         SetBreadcrumb();
-        (bool Ok, string Message) result;
-        switch (Input.SourceType is int t ? (ImportTaskType)t : (ImportTaskType?)null)
-        {
-            case ImportTaskType.Imap:
-            case ImportTaskType.Pop3:
-                result = await _runner.TestMailConnectionAsync(MailSource(), Input.SourceType == (int)ImportTaskType.Pop3, null, ct);
-                break;
-            case ImportTaskType.Smb:
-                result = await _runner.TestSmbConnectionAsync(SmbSource(), null, ct);
-                break;
-            case ImportTaskType.Filesystem:
-                var exists = !string.IsNullOrWhiteSpace(Input.SourcePath) && global::System.IO.Directory.Exists(Input.SourcePath.Trim());
-                result = (exists, exists ? _l["The folder exists."].Value : _l["The folder does not exist."].Value);
-                break;
-            default:
-                result = (false, _l["Choose what the group imports from first."].Value);
-                break;
-        }
-
+        var result = await _groups.TestAsync(Input, ct);
         this.NotifyNow(result.Ok, result.Message);
         await LoadAsync();
         return Page();
@@ -272,40 +140,26 @@ public class EditModel : PageModel
 
     public async Task<IActionResult> OnPostDeleteAsync()
     {
-        var group = await _db.ImportGroups.FirstOrDefaultAsync(g => g.Id == Id && g.UpdateState != UpdateState.Deleted);
-        if (group is null)
+        if (await _groups.DeleteAsync(Id))
         {
-            return RedirectToPage("/System/ImportTasks/Index");
+            this.Notify(_l["Group deleted. Its rules stay as single rules."].Value);
         }
 
-        // The rules stay; they are on their own again (with the schedule they had before).
-        var members = await _db.ImportTasks.Where(t => t.GroupId == Id).ToListAsync();
-        foreach (var rule in members) { rule.GroupId = null; rule.Priority = 0; }
-
-        group.UpdateState = UpdateState.Deleted;
-        group.UpdateDate = DateTime.UtcNow;
-        group.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync();
-
-        this.Notify(_l["Group deleted. Its rules stay as single rules."].Value);
         return RedirectToPage("/System/ImportTasks/Index");
     }
 
     public async Task<IActionResult> OnPostRunAsync()
     {
-        var exists = await _db.ImportGroups.AnyAsync(g => g.Id == Id && g.UpdateState != UpdateState.Deleted);
-        if (!exists)
+        switch (await _groups.RunAsync(Id))
         {
-            return NotFound();
-        }
-
-        if (_tasks.Enqueue(TaskRunKind.ImportGroup, Id, _currentUser.UserId))
-        {
-            this.Notify(_l["Group queued"].Value);
-        }
-        else
-        {
-            this.Notify(_l["This group is already running."].Value, NoticeKind.Warn);
+            case TaskActionOutcome.NotFound:
+                return NotFound();
+            case TaskActionOutcome.Busy:
+                this.Notify(_l["This group is already running."].Value, NoticeKind.Warn);
+                break;
+            default:
+                this.Notify(_l["Group queued"].Value);
+                break;
         }
 
         return RedirectToPage("Details", new { id = Id });
@@ -313,14 +167,12 @@ public class EditModel : PageModel
 
     public async Task<IActionResult> OnPostResetSyncAsync()
     {
-        var ids = await _db.ImportTasks.Where(t => t.GroupId == Id && t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync();
-        if (ids.Any(id => _tasks.IsBusy(TaskRunKind.Import, id)) || _tasks.IsBusy(TaskRunKind.ImportGroup, Id))
+        if (await _groups.ResetAsync(Id) == TaskActionOutcome.Busy)
         {
             this.Notify(_l["The group is running right now. Start over when it has finished."].Value, NoticeKind.Warn);
             return RedirectToPage("Details", new { id = Id });
         }
 
-        foreach (var id in ids) { await ImportSync.ResetAsync(_db, id); }
         this.Notify(_l["Started over: the position is forgotten and deleted documents of this rule can be imported again."].Value);
         return RedirectToPage("Details", new { id = Id });
     }
@@ -328,46 +180,19 @@ public class EditModel : PageModel
     /// <summary>Moves a rule one place up or down; the order is renumbered so it stays gap-free.</summary>
     public async Task<IActionResult> OnPostMoveAsync(long ruleId, int delta)
     {
-        var members = await _db.ImportTasks
-            .Where(t => t.GroupId == Id && t.UpdateState != UpdateState.Deleted)
-            .OrderBy(t => t.Priority).ThenBy(t => t.Id)
-            .ToListAsync();
-        var index = members.FindIndex(t => t.Id == ruleId);
-        var target = index + Math.Sign(delta);
-        if (index >= 0 && target >= 0 && target < members.Count)
-        {
-            (members[index], members[target]) = (members[target], members[index]);
-        }
-
-        for (var i = 0; i < members.Count; i++) { members[i].Priority = i; }
-        await _db.SaveChangesAsync();
+        await _groups.MoveAsync(Id, ruleId, delta);
         return RedirectToPage("Edit", new { id = Id });
     }
 
     public async Task<IActionResult> OnPostAddAsync(long ruleId)
     {
-        var rule = await _db.ImportTasks.FirstOrDefaultAsync(t => t.Id == ruleId && t.GroupId == null && t.UpdateState != UpdateState.Deleted);
-        if (rule is not null)
-        {
-            var last = await _db.ImportTasks.Where(t => t.GroupId == Id).MaxAsync(t => (int?)t.Priority) ?? -1;
-            rule.GroupId = Id;
-            rule.Priority = last + 1;
-            await _db.SaveChangesAsync();
-        }
-
+        await _groups.AddRuleAsync(Id, ruleId);
         return RedirectToPage("Edit", new { id = Id });
     }
 
     public async Task<IActionResult> OnPostRemoveAsync(long ruleId)
     {
-        var rule = await _db.ImportTasks.FirstOrDefaultAsync(t => t.Id == ruleId && t.GroupId == Id);
-        if (rule is not null)
-        {
-            rule.GroupId = null;
-            rule.Priority = 0;
-            await _db.SaveChangesAsync();
-        }
-
+        await _groups.RemoveRuleAsync(Id, ruleId);
         return RedirectToPage("Edit", new { id = Id });
     }
 

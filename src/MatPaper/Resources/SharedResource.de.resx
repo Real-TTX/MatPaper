@@ -602,6 +602,25 @@
   <data name="The field {0} must be a string or array type with a minimum length of '{1}'." xml:space="preserve"><value>{0} muss mindestens {1} Zeichen lang sein.</value></data>
   <data name="The field {0} must be a string with a maximum length of {1}." xml:space="preserve"><value>{0} darf höchstens {1} Zeichen lang sein.</value></data>
   <data name="The field {0} must be between {1} and {2}." xml:space="preserve"><value>{0} muss zwischen {1} und {2} liegen.</value></data>
+  <!-- The administration part of the API (/api/v1/tasks: imports, exports, connections). -->
+  <data name="Only an administrator may manage imports, exports and connections." xml:space="preserve"><value>Nur ein Administrator darf Importe, Exporte und Verbindungen verwalten.</value></data>
+  <data name="This key may only read. Make a key that may write." xml:space="preserve"><value>Dieser Schlüssel darf nur lesen. Legen Sie einen Schlüssel an, der schreiben darf.</value></data>
+  <data name="Use one of: {0}." xml:space="preserve"><value>Erlaubt ist eines von: {0}.</value></data>
+  <data name="Expected text." xml:space="preserve"><value>Erwartet wird ein Text.</value></data>
+  <data name="Expected true or false." xml:space="preserve"><value>Erwartet wird true oder false.</value></data>
+  <data name="Expected a whole number." xml:space="preserve"><value>Erwartet wird eine ganze Zahl.</value></data>
+  <data name="Expected a list of ids." xml:space="preserve"><value>Erwartet wird eine Liste von IDs.</value></data>
+  <data name="Expected an object." xml:space="preserve"><value>Erwartet wird ein Objekt.</value></data>
+  <data name="There is no such entry (id {0})." xml:space="preserve"><value>Diesen Eintrag gibt es nicht (ID {0}).</value></data>
+  <data name="There is no such import rule." xml:space="preserve"><value>Diese Importregel gibt es nicht.</value></data>
+  <data name="There is no such import group." xml:space="preserve"><value>Diese Importgruppe gibt es nicht.</value></data>
+  <data name="There is no such export task." xml:space="preserve"><value>Diese Exportaufgabe gibt es nicht.</value></data>
+  <data name="There is no such run." xml:space="preserve"><value>Diesen Lauf gibt es nicht.</value></data>
+  <data name="There is no such connection." xml:space="preserve"><value>Diese Verbindung gibt es nicht.</value></data>
+  <data name="The rule is already queued or running." xml:space="preserve"><value>Die Regel wartet schon oder läuft gerade.</value></data>
+  <data name="The export task is already queued or running." xml:space="preserve"><value>Die Exportaufgabe wartet schon oder läuft gerade.</value></data>
+  <data name="Choose a single rule (one that is in no group)." xml:space="preserve"><value>Wählen Sie eine einzelne Regel (eine, die in keiner Gruppe ist).</value></data>
+  <data name="The rule is not in this group." xml:space="preserve"><value>Die Regel ist nicht in dieser Gruppe.</value></data>
   <data name="The file could not be stored in &quot;{0}&quot;: {1}" xml:space="preserve"><value>Die Datei konnte nicht in „{0}“ abgelegt werden: {1}</value></data>
   <data name="The file was found in a storage location and stays where it is." xml:space="preserve"><value>Die Datei wurde in einem Speicherort gefunden und bleibt, wo sie ist.</value></data>
   <data name="The page you asked for does not exist (any more)." xml:space="preserve"><value>Die aufgerufene Seite gibt es nicht (mehr).</value></data>

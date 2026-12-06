@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Data;
 using MatPaper.Services;
-using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Projects;
 
@@ -14,13 +13,11 @@ public class EditModel : PageModel
 
     private readonly AppDbContext _db;
     private readonly CurrentUser _currentUser;
-    private readonly IStringLocalizer<SharedResource> _l;
 
-    public EditModel(AppDbContext db, CurrentUser currentUser, IStringLocalizer<SharedResource> l)
+    public EditModel(AppDbContext db, CurrentUser currentUser)
     {
         _db = db;
         _currentUser = currentUser;
-        _l = l;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -113,116 +110,29 @@ public class EditModel : PageModel
         }
     }
 
-    public async Task<IActionResult> OnPostAsync()
+    public async Task<IActionResult> OnPostAsync([FromServices] NameService names)
     {
         SetBreadcrumb();
 
-        var name = Input.Name?.Trim() ?? string.Empty;
-        var color = string.IsNullOrWhiteSpace(Input.Color) ? DefaultColor : Input.Color.Trim();
+        var saved = await names.SaveProjectAsync(IsEdit ? Id : null, new NameInput { Name = Input.Name ?? string.Empty, Color = Input.Color ?? string.Empty },
+            isCommon: null, HttpContext.RequestAborted);
 
-        Project? project = null;
-        long? ownerScope = _currentUser.UserId;
-
-        if (IsEdit)
-        {
-            project = await _db.Projects
-                .AccessibleTo(_currentUser)
-                .FirstOrDefaultAsync(p => p.Id == Id && p.UpdateState != UpdateState.Deleted);
-            if (project == null)
-            {
-                return NotFound();
-            }
-
-            if (!DocumentAccess.IsProjectOwnerOrAdmin(project, _currentUser.UserId, _currentUser.IsAdmin))
-            {
-                return Forbid();
-            }
-
-            ownerScope = project.OwnerId;
-        }
-
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            ModelState.AddModelError("Input.Name", _l["Name is required."]);
-        }
-        else
-        {
-            // Unique per owner (different users may reuse the same project name).
-            var nameTaken = await _db.Projects
-                .AnyAsync(p => p.Id != Id
-                    && p.UpdateState != UpdateState.Deleted
-                    && p.OwnerId == ownerScope
-                    && p.Name.ToLower() == name.ToLower());
-            if (nameTaken)
-            {
-                ModelState.AddModelError("Input.Name", _l["You already have a project with that name."]);
-            }
-        }
-
-        if (!ModelState.IsValid)
-        {
-            if (project != null)
-            {
-                BuildAccessView(project);
-            }
-            return Page();
-        }
-
-        var now = DateTime.UtcNow;
-
-        if (project != null)
-        {
-            project.Name = name;
-            project.Color = color;
-            project.UpdateState = UpdateState.Updated;
-            project.UpdateDate = now;
-            project.UpdateUserId = _currentUser.UserId;
-        }
-        else
-        {
-            _db.Projects.Add(new Project
-            {
-                Name = name,
-                Color = color,
-                OwnerId = _currentUser.UserId,
-                UpdateState = UpdateState.Created,
-                CreateDate = now,
-                CreateUserId = _currentUser.UserId,
-                UpdateDate = now,
-                UpdateUserId = _currentUser.UserId
-            });
-        }
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        // a wrong or taken name: the page again, with its sharing
+        var project = saved.Refusal is { Problem: NameProblem.Invalid or NameProblem.Taken } && IsEdit
+            ? await _db.Projects.AsNoTracking().Include(p => p.Owner).Include(p => p.Shares).ThenInclude(s => s.User)
+                .FirstOrDefaultAsync(p => p.Id == Id, HttpContext.RequestAborted)
+            : null;
+        return this.Refused(saved.Refusal, project is null ? null : () => BuildAccessView(project)) ?? RedirectToPage("Index");
     }
 
-    public async Task<IActionResult> OnPostDeleteAsync()
+    public async Task<IActionResult> OnPostDeleteAsync([FromServices] NameService names)
     {
         if (!IsEdit)
         {
             return RedirectToPage("Index");
         }
 
-        var project = await LoadManageableAsync();
-        if (project == null)
-        {
-            return NotFound();
-        }
-
-        if (!DocumentAccess.IsProjectOwnerOrAdmin(project, _currentUser.UserId, _currentUser.IsAdmin))
-        {
-            return Forbid();
-        }
-
-        project.UpdateState = UpdateState.Deleted;
-        project.UpdateDate = DateTime.UtcNow;
-        project.UpdateUserId = _currentUser.UserId;
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        return this.Refused(await names.DeleteProjectAsync(Id, HttpContext.RequestAborted)) ?? RedirectToPage("Index");
     }
 
     public async Task<IActionResult> OnPostShareUserAsync(long shareUserId, bool canEdit)
@@ -300,27 +210,8 @@ public class EditModel : PageModel
         return RedirectToPage("Edit", new { id = Id });
     }
 
-    public async Task<IActionResult> OnPostSetCommonAsync(bool isCommon)
-    {
-        var project = await LoadManageableAsync();
-        if (project == null)
-        {
-            return NotFound();
-        }
-
-        if (!DocumentAccess.IsProjectOwnerOrAdmin(project, _currentUser.UserId, _currentUser.IsAdmin))
-        {
-            return Forbid();
-        }
-
-        project.IsCommon = isCommon;
-        project.UpdateState = UpdateState.Updated;
-        project.UpdateDate = DateTime.UtcNow;
-        project.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Edit", new { id = Id });
-    }
+    public async Task<IActionResult> OnPostSetCommonAsync(bool isCommon, [FromServices] NameService names)
+        => this.Refused(await names.SetProjectCommonAsync(Id, isCommon, HttpContext.RequestAborted)) ?? RedirectToPage("Edit", new { id = Id });
 
     private async Task<Project?> LoadManageableAsync()
     {

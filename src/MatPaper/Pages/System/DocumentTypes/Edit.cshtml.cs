@@ -3,21 +3,16 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Data;
 using MatPaper.Services;
-using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.System.DocumentTypes;
 
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    private readonly CurrentUser _currentUser;
-    private readonly IStringLocalizer<SharedResource> _l;
 
-    public EditModel(AppDbContext db, CurrentUser currentUser, IStringLocalizer<SharedResource> l)
+    public EditModel(AppDbContext db)
     {
         _db = db;
-        _currentUser = currentUser;
-        _l = l;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -54,88 +49,23 @@ public class EditModel : PageModel
         return Page();
     }
 
-    public async Task<IActionResult> OnPostAsync()
+    public async Task<IActionResult> OnPostAsync([FromServices] NameService names)
     {
         SetBreadcrumb();
 
-        var name = Input.Name?.Trim() ?? string.Empty;
-
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            ModelState.AddModelError("Input.Name", _l["Name is required."]);
-        }
-        else
-        {
-            var nameTaken = await _db.DocumentTypes.AnyAsync(t =>
-                t.Id != Id &&
-                t.UpdateState != UpdateState.Deleted &&
-                t.Name.ToLower() == name.ToLower());
-            if (nameTaken)
-            {
-                ModelState.AddModelError("Input.Name", _l["That name is already in use."]);
-            }
-        }
-
-        if (!ModelState.IsValid)
-        {
-            return Page();
-        }
-
-        var now = DateTime.UtcNow;
-
-        if (IsEdit)
-        {
-            var entity = await _db.DocumentTypes.FirstOrDefaultAsync(t => t.Id == Id);
-            if (entity == null)
-            {
-                return NotFound();
-            }
-
-            entity.Name = name;
-            entity.MatchPattern = string.IsNullOrWhiteSpace(Input.MatchPattern) ? null : Input.MatchPattern.Trim();
-            entity.UpdateState = UpdateState.Updated;
-            entity.UpdateDate = now;
-            entity.UpdateUserId = _currentUser.UserId;
-        }
-        else
-        {
-            _db.DocumentTypes.Add(new DocumentType
-            {
-                Name = name,
-                MatchPattern = string.IsNullOrWhiteSpace(Input.MatchPattern) ? null : Input.MatchPattern.Trim(),
-                UpdateState = UpdateState.Created,
-                CreateDate = now,
-                CreateUserId = _currentUser.UserId,
-                UpdateDate = now,
-                UpdateUserId = _currentUser.UserId
-            });
-        }
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        var saved = await names.SaveDocumentTypeAsync(IsEdit ? Id : null,
+            new NameInput { Name = Input.Name ?? string.Empty, MatchPattern = Input.MatchPattern ?? string.Empty }, HttpContext.RequestAborted);
+        return this.Refused(saved.Refusal) ?? RedirectToPage("Index");
     }
 
-    public async Task<IActionResult> OnPostDeleteAsync()
+    public async Task<IActionResult> OnPostDeleteAsync([FromServices] NameService names)
     {
         if (!IsEdit)
         {
             return RedirectToPage("Index");
         }
 
-        var entity = await _db.DocumentTypes.FirstOrDefaultAsync(t => t.Id == Id);
-        if (entity == null)
-        {
-            return NotFound();
-        }
-
-        entity.UpdateState = UpdateState.Deleted;
-        entity.UpdateDate = DateTime.UtcNow;
-        entity.UpdateUserId = _currentUser.UserId;
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        return this.Refused(await names.DeleteDocumentTypeAsync(Id, HttpContext.RequestAborted)) ?? RedirectToPage("Index");
     }
 
     private void SetBreadcrumb()

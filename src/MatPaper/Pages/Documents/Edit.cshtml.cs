@@ -15,9 +15,8 @@ public class EditModel : PageModel
     private readonly DocumentStorageService _storage;
     private readonly CurrentUser _currentUser;
     private readonly ShareLinkService _shareLinks;
-    private readonly DocumentAnalysisService _analysis;
+    private readonly DocumentActions _actions;
     private readonly DocumentFilingService _filing;
-    private readonly DocumentProcessingQueue _queue;
     private readonly ArchiveNumberService _numbers;
     private readonly MatPaper.Configuration.AppConfig _config;
     private readonly IStringLocalizer<SharedResource> _l;
@@ -27,9 +26,8 @@ public class EditModel : PageModel
         DocumentStorageService storage,
         CurrentUser currentUser,
         ShareLinkService shareLinks,
-        DocumentAnalysisService analysis,
+        DocumentActions actions,
         DocumentFilingService filing,
-        DocumentProcessingQueue queue,
         ArchiveNumberService numbers,
         MatPaper.Configuration.AppConfig config,
         IStringLocalizer<SharedResource> l)
@@ -38,9 +36,8 @@ public class EditModel : PageModel
         _storage = storage;
         _currentUser = currentUser;
         _shareLinks = shareLinks;
-        _analysis = analysis;
+        _actions = actions;
         _filing = filing;
-        _queue = queue;
         _numbers = numbers;
         _config = config;
         _l = l;
@@ -885,18 +882,9 @@ public class EditModel : PageModel
             return Forbid();
         }
 
-        var result = await _analysis.AnalyzeAsync(
-            document,
-            new AnalysisOptions { Overwrite = overwrite, CreateMissingCorrespondents = true },
-            _currentUser.UserId,
-            HttpContext.RequestAborted);
-
+        var result = await _actions.ReanalyzeAsync(document, overwrite, HttpContext.RequestAborted);
         if (result.AnythingChanged)
         {
-            document.UpdateState = UpdateState.Updated;
-            document.UpdateDate = DateTime.UtcNow;
-            document.UpdateUserId = _currentUser.UserId;
-            await _filing.RefileAndSaveAsync(document, HttpContext.RequestAborted);
             this.Notify(result.UsedInvoiceData
                 ? _l["Re-analyzed from the structured e-invoice (XRechnung/ZUGFeRD)."].Value
                 : _l["Re-analyzed from the document text."].Value);
@@ -918,17 +906,11 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        if (document.OcrState != OcrState.Deferred)
+        if (await _actions.StartRecognitionAsync(document, HttpContext.RequestAborted))
         {
-            return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
+            this.Notify(_l["Text recognition started for {0} document(s).", 1].Value);
         }
 
-        document.OcrState = OcrState.Pending;
-        document.UpdateDate = DateTime.UtcNow;
-        await _db.SaveChangesAsync();
-        _queue.Enqueue(document.Id);
-
-        this.Notify(_l["Text recognition started for {0} document(s).", 1].Value);
         return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
     }
 
@@ -941,17 +923,7 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        if (document.ReviewState != ReviewState.Ignored)
-        {
-            return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
-        }
-
-        document.ReviewState = ReviewState.Pending;
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync();
-
+        await _actions.UnignoreAsync(document, HttpContext.RequestAborted);
         return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
     }
 
@@ -977,19 +949,11 @@ public class EditModel : PageModel
             : null;
     }
 
-    public async Task<IActionResult> OnPostBlockAsync()
-    {
-        var document = await _db.Documents.AccessibleTo(_currentUser).FirstOrDefaultAsync(d => d.Id == Id);
-        if (document is not null && DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, _currentUser.IsAdmin))
-        {
-            await BlocklistService.BlockAsync(_db, document, _currentUser.UserId);
-            this.Notify(_l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value);
-        }
+    public Task<IActionResult> OnPostBlockAsync() => DeleteAsync(block: true);
 
-        return await OnPostDeleteAsync();
-    }
+    public Task<IActionResult> OnPostDeleteAsync() => DeleteAsync(block: false);
 
-    public async Task<IActionResult> OnPostDeleteAsync()
+    private async Task<IActionResult> DeleteAsync(bool block)
     {
         if (Id == 0)
         {
@@ -1012,18 +976,11 @@ public class EditModel : PageModel
 
         // Filed documents keep their file in the storage location (soft delete); a staged
         // one never reached a location, so its inbox file is removed as well.
-        if (document.IsStaged)
+        await _actions.DeleteAsync(document, block, HttpContext.RequestAborted);
+        if (block)
         {
-            _storage.TryDeleteStaged(document.RelativePath);
-            document.IsStaged = false;
-            document.RelativePath = string.Empty;
+            this.Notify(_l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value);
         }
-
-        document.UpdateState = UpdateState.Deleted;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _currentUser.UserId;
-
-        await _db.SaveChangesAsync();
 
         return LocalRedirect(BackUrl);
     }

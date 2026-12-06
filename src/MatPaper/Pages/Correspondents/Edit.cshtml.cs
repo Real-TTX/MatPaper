@@ -3,21 +3,16 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Data;
 using MatPaper.Services;
-using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Correspondents;
 
 public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
-    private readonly CurrentUser _currentUser;
-    private readonly IStringLocalizer<SharedResource> _l;
 
-    public EditModel(AppDbContext db, CurrentUser currentUser, IStringLocalizer<SharedResource> l)
+    public EditModel(AppDbContext db)
     {
         _db = db;
-        _currentUser = currentUser;
-        _l = l;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -66,102 +61,32 @@ public class EditModel : PageModel
         return Page();
     }
 
-    public async Task<IActionResult> OnPostAsync()
+    public async Task<IActionResult> OnPostAsync([FromServices] NameService names)
     {
         SetBreadcrumb();
 
-        var name = Input.Name?.Trim() ?? string.Empty;
-        var matchPattern = string.IsNullOrWhiteSpace(Input.MatchPattern) ? null : Input.MatchPattern.Trim();
-        var email = string.IsNullOrWhiteSpace(Input.Email) ? null : Input.Email.Trim();
-        var phone = string.IsNullOrWhiteSpace(Input.Phone) ? null : Input.Phone.Trim();
-        var address = string.IsNullOrWhiteSpace(Input.Address) ? null : Input.Address.Trim();
-        var notes = string.IsNullOrWhiteSpace(Input.Notes) ? null : Input.Notes.Trim();
-
-        if (string.IsNullOrWhiteSpace(name))
+        // the page sends every field: an empty one removes it
+        var saved = await names.SaveCorrespondentAsync(IsEdit ? Id : null, new NameInput
         {
-            ModelState.AddModelError("Input.Name", _l["Name is required."]);
-        }
-        else
-        {
-            var nameTaken = await _db.Correspondents.AnyAsync(c =>
-                c.Id != Id &&
-                c.UpdateState != UpdateState.Deleted &&
-                c.Name.ToLower() == name.ToLower());
-            if (nameTaken)
-            {
-                ModelState.AddModelError("Input.Name", _l["A correspondent with that name already exists."]);
-            }
-        }
+            Name = Input.Name ?? string.Empty,
+            MatchPattern = Input.MatchPattern ?? string.Empty,
+            Email = Input.Email ?? string.Empty,
+            Phone = Input.Phone ?? string.Empty,
+            Address = Input.Address ?? string.Empty,
+            Notes = Input.Notes ?? string.Empty,
+        }, HttpContext.RequestAborted);
 
-        if (!ModelState.IsValid)
-        {
-            return Page();
-        }
-
-        var now = DateTime.UtcNow;
-
-        if (IsEdit)
-        {
-            var existing = await _db.Correspondents.FirstOrDefaultAsync(c => c.Id == Id);
-            if (existing == null || existing.UpdateState == UpdateState.Deleted)
-            {
-                return NotFound();
-            }
-
-            existing.Name = name;
-            existing.MatchPattern = matchPattern;
-            existing.Email = email;
-            existing.Phone = phone;
-            existing.Address = address;
-            existing.Notes = notes;
-            existing.UpdateState = UpdateState.Updated;
-            existing.UpdateDate = now;
-            existing.UpdateUserId = _currentUser.UserId;
-        }
-        else
-        {
-            var correspondent = new Correspondent
-            {
-                Name = name,
-                MatchPattern = matchPattern,
-                Email = email,
-                Phone = phone,
-                Address = address,
-                Notes = notes,
-                UpdateState = UpdateState.Created,
-                CreateDate = now,
-                UpdateDate = now,
-                CreateUserId = _currentUser.UserId,
-                UpdateUserId = _currentUser.UserId
-            };
-            _db.Correspondents.Add(correspondent);
-        }
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        return this.Refused(saved.Refusal) ?? RedirectToPage("Index");
     }
 
-    public async Task<IActionResult> OnPostDeleteAsync()
+    public async Task<IActionResult> OnPostDeleteAsync([FromServices] NameService names)
     {
         if (!IsEdit)
         {
             return RedirectToPage("Index");
         }
 
-        var correspondent = await _db.Correspondents.FirstOrDefaultAsync(c => c.Id == Id);
-        if (correspondent == null)
-        {
-            return NotFound();
-        }
-
-        correspondent.UpdateState = UpdateState.Deleted;
-        correspondent.UpdateDate = DateTime.UtcNow;
-        correspondent.UpdateUserId = _currentUser.UserId;
-
-        await _db.SaveChangesAsync();
-
-        return RedirectToPage("Index");
+        return this.Refused(await names.DeleteCorrespondentAsync(Id, HttpContext.RequestAborted)) ?? RedirectToPage("Index");
     }
 
     private void SetBreadcrumb()

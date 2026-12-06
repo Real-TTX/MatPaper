@@ -64,6 +64,8 @@ builder.Services.AddSingleton<ThumbnailService>();
 builder.Services.AddScoped<InboxService>();
 builder.Services.AddScoped<DocumentIngestService>();
 builder.Services.AddScoped<DocumentFilingService>();
+builder.Services.AddScoped<DocumentActions>();
+builder.Services.AddScoped<NameService>();
 builder.Services.AddScoped<DocumentSidecarService>();
 builder.Services.AddScoped<ArchiveNumberService>();
 builder.Services.AddScoped<DocumentAlignService>();

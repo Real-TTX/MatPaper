@@ -31,26 +31,26 @@ public class IndexModel : PageModel
     private readonly AppDbContext _db;
     private readonly CurrentUser _currentUser;
     private readonly DocumentFilingService _filing;
-    private readonly DocumentStorageService _storage;
     private readonly DocumentProcessingQueue _queue;
     private readonly AppConfig _config;
+    private readonly DocumentActions _actions;
     private readonly IStringLocalizer<SharedResource> _l;
 
     public IndexModel(
         AppDbContext db,
         CurrentUser currentUser,
         DocumentFilingService filing,
-        DocumentStorageService storage,
         DocumentProcessingQueue queue,
         AppConfig config,
+        DocumentActions actions,
         IStringLocalizer<SharedResource> l)
     {
         _db = db;
         _currentUser = currentUser;
         _filing = filing;
-        _storage = storage;
         _queue = queue;
         _config = config;
+        _actions = actions;
         _l = l;
     }
 
@@ -239,26 +239,11 @@ public class IndexModel : PageModel
         // Persist the corrections first so nothing is lost if filing fails (e.g. NAS offline).
         await _db.SaveChangesAsync(ct);
 
-        var filingMode = document.IsStaged
-            ? FilingMode.FromStaging
-            : string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase)
-                ? FilingMode.RefileByTemplate
-                : FilingMode.KeepInPlace;
-
-        var result = await _filing.FileAsync(document, storageLocationId, filingMode, uid, ct);
+        // files it, and starts the text recognition of a found file nobody has read yet
+        var result = await _actions.ConfirmAsync(document, storageLocationId, string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase), ct);
         if (!result.Success)
         {
             this.Notify(result.Error, NoticeKind.Danger);
-            return RedirectBack();
-        }
-
-        // A found file has never been looked at. Confirming one is a deliberate,
-        // single-document act, so this is the moment to start text recognition.
-        if (document.OcrState == OcrState.Deferred)
-        {
-            document.OcrState = OcrState.Pending;
-            await _db.SaveChangesAsync(ct);
-            _queue.Enqueue(document.Id);
         }
 
         return RedirectBack();
@@ -273,17 +258,10 @@ public class IndexModel : PageModel
             return RedirectBack();
         }
 
-        if (document.IsStaged)
+        if (await _actions.IgnoreAsync(document, ct) == IgnoreOutcome.Staged)
         {
             this.Notify(_l["A document that is still in the staging area cannot be ignored — take it over or delete it."].Value, NoticeKind.Warn);
-            return RedirectBack();
         }
-
-        document.ReviewState = ReviewState.Ignored;
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync(ct);
 
         return RedirectBack();
     }
@@ -291,16 +269,10 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostRestoreAsync(long id, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is null || document.ReviewState != ReviewState.Ignored)
+        if (document is not null)
         {
-            return RedirectBack();
+            await _actions.UnignoreAsync(document, ct);
         }
-
-        document.ReviewState = ReviewState.Pending;
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync(ct);
 
         return RedirectBack();
     }
@@ -308,59 +280,39 @@ public class IndexModel : PageModel
     public async Task<IActionResult> OnPostAnalyzeAsync(long id, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is null || document.OcrState != OcrState.Deferred)
+        if (document is not null && await _actions.StartRecognitionAsync(document, ct))
         {
-            return RedirectBack();
+            this.Notify(_l["Text recognition started for {0} document(s).", 1].Value);
         }
 
-        document.OcrState = OcrState.Pending;
-        document.UpdateDate = DateTime.UtcNow;
-        await _db.SaveChangesAsync(ct);
-        _queue.Enqueue(document.Id);
-
-        this.Notify(_l["Text recognition started for {0} document(s).", 1].Value);
         return RedirectBack();
     }
 
     /// <summary>Delete and put the content on the blocklist: it is skipped when it turns up again.</summary>
-    public async Task<IActionResult> OnPostBlockAsync(long id, CancellationToken ct)
+    public Task<IActionResult> OnPostBlockAsync(long id, CancellationToken ct) => DeleteAsync(id, block: true, ct);
+
+    public Task<IActionResult> OnPostDeleteAsync(long id, CancellationToken ct) => DeleteAsync(id, block: false, ct);
+
+    private async Task<IActionResult> DeleteAsync(long id, bool block, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is not null && DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, IsAdmin))
+        if (document is null)
         {
-            await BlocklistService.BlockAsync(_db, document, _currentUser.UserId, ct);
-            this.Notify(_l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value);
+            return RedirectBack();
         }
 
-        return await OnPostDeleteAsync(id, ct);
-    }
-
-    public async Task<IActionResult> OnPostDeleteAsync(long id, CancellationToken ct)
-    {
-        var document = await LoadEditableAsync(id, ct);
-
         // Deleting is not shared work: it stays with the owner even in the common area.
-        if (document is not null && !DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, IsAdmin))
+        if (!DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, IsAdmin))
         {
             this.Notify(_l["You are not allowed to change this document."].Value, NoticeKind.Warn);
             return RedirectBack();
         }
 
-        if (document is not null)
+        // A staged document never reached a storage location: its file goes too, so the staging area only ever holds what is still waiting for review.
+        await _actions.DeleteAsync(document, block, ct);
+        if (block)
         {
-            // A staged document never reached a storage location: drop the file too, so
-            // the staging area only ever holds what is still waiting for review.
-            if (document.IsStaged)
-            {
-                _storage.TryDeleteStaged(document.RelativePath);
-                document.IsStaged = false;
-                document.RelativePath = string.Empty;
-            }
-
-            document.UpdateState = UpdateState.Deleted;
-            document.UpdateDate = DateTime.UtcNow;
-            document.UpdateUserId = _currentUser.UserId;
-            await _db.SaveChangesAsync(ct);
+            this.Notify(_l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value);
         }
 
         return RedirectBack();

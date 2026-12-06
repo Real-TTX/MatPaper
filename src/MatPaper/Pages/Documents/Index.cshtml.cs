@@ -149,7 +149,7 @@ public class IndexModel : PageModel
     /// Undoes a soft delete. The file was left in its storage location, so the document is
     /// simply visible again; a staged document whose file was removed cannot come back.
     /// </summary>
-    public async Task<IActionResult> OnPostRestoreAsync(long id, CancellationToken ct)
+    public async Task<IActionResult> OnPostRestoreAsync(long id, [FromServices] DocumentActions actions, CancellationToken ct)
     {
         var document = await _db.Documents
             .FirstOrDefaultAsync(d => d.Id == id && d.UpdateState == UpdateState.Deleted, ct);
@@ -160,28 +160,16 @@ public class IndexModel : PageModel
             return RedirectToPage(new { Review });
         }
 
-        if (string.IsNullOrEmpty(document.RelativePath))
+        // the number of its paper may have been given to another document while this one was in the bin
+        var restored = await actions.RestoreAsync(document, ct);
+        if (!restored.Restored)
         {
             this.Notify(_l["\"{0}\" cannot be restored: its file was deleted with it.", document.Title].Value, NoticeKind.Warn);
             return RedirectToPage(new { Review });
         }
 
-        // the number of its paper may have been given to another document while this one was in the bin
-        long? numberLost = null;
-        if (document.ArchiveSerialNumber is long held
-            && await _db.Documents.AsNoTracking().AnyAsync(d => d.ArchiveSerialNumber == held && d.UpdateState != UpdateState.Deleted, ct))
-        {
-            numberLost = held;
-            document.ArchiveSerialNumber = null;
-        }
-
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = DateTime.UtcNow;
-        document.UpdateUserId = _currentUser.UserId;
-        await _db.SaveChangesAsync(ct);
-
         this.Notify(_l["\"{0}\" restored.", document.Title].Value
-            + (numberLost is long lost ? " " + _l["Its archive number {0} belongs to another document now: it is back without a number.", lost].Value : string.Empty));
+            + (restored.NumberLost is long lost ? " " + _l["Its archive number {0} belongs to another document now: it is back without a number.", lost].Value : string.Empty));
         return RedirectToPage(new { Review });
     }
 

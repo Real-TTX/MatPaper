@@ -52,6 +52,9 @@ public sealed record DocumentItem
     /// <summary>It lies in the common area: everybody sees and edits it.</summary>
     public bool IsCommon { get; init; }
 
+    /// <summary>Its file still waits in the staging area of the inbox (an upload, a scan, an import): it can be confirmed or deleted, not ignored.</summary>
+    public bool IsStaged { get; init; }
+
     /// <summary>The person of the key may change it (owner, common area, shared to edit, edit right on its project, administrator).</summary>
     public bool CanEdit { get; init; }
 

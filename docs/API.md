@@ -137,6 +137,7 @@ GET /api/v1/documents?view=web&tag=Finanzamt&type=Rechnung&from=2025-01-01&to=20
       "storageLocation": { "id": 1, "name": "NAS Archiv" },
       "owner": { "id": 2, "name": "Alice" },
       "isCommon": false,
+      "isStaged": false,
       "canEdit": true,
       "isOwner": true,
       "deleted": false
@@ -153,6 +154,7 @@ GET /api/v1/documents?view=web&tag=Finanzamt&type=Rechnung&from=2025-01-01&to=20
 | `storageLocation` | where it is filed; for a document whose file still waits in the staging area of the inbox: the location it is meant for; `null` when none |
 | `owner` | whose it is (`name` is the display name); `null` when nobody's |
 | `isCommon` | it lies in the common area: everybody sees it and may edit it |
+| `isStaged` | its file still waits in the staging area of the inbox (an upload, a scan, an import): it can be confirmed or deleted, but not ignored (`409`) – only a file a storage search found can be ignored. A client offers *Ignore* only when it is `false` |
 | `canEdit` | the person of the key may change it (its owner, the common area, a share with edit rights, an edit right on its project, an administrator) – the rule of the document page |
 | `isOwner` | the person is its owner **or an administrator**: deleting, blocking, restoring and public links are allowed (the owner's actions of the browser) |
 | `deleted` | it is in the bin (only `review=deleted` lists such documents) |

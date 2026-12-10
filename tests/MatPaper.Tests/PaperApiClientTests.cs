@@ -262,6 +262,7 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
         Assert.Equal(HttpStatusCode.Forbidden, (await PatchAsync(Client(s.AliceRead), found, new { review = "ignored" })).StatusCode);
         var ignored = await OkAsync(await PatchAsync(client, found, new { review = "ignored" }));
         Assert.Equal("ignored", ignored.GetProperty("review").GetString());
+        Assert.False(ignored.GetProperty("isStaged").GetBoolean(), "a found file is not staged: it may be ignored");
         Assert.Contains(found, await IdsAsync(client, "/api/v1/documents?view=web&review=ignored"));
         Assert.DoesNotContain(found, await IdsAsync(client, "/api/v1/documents?view=web&review=pending&pageSize=500"));
 
@@ -271,6 +272,7 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
         Assert.Equal("pending", back.GetProperty("review").GetString());
 
         // a staged file cannot be ignored (it would stay in the staging area forever), nor a confirmed document
+        Assert.True((await OkAsync(await client.GetAsync($"/api/v1/documents/{staged}"))).GetProperty("isStaged").GetBoolean(), "the client knows beforehand");
         await AssertRefusedAsync(await PatchAsync(client, staged, new { review = "ignored" }), HttpStatusCode.Conflict, "review");
         await AssertRefusedAsync(await PatchAsync(client, reviewed, new { review = "ignored" }), HttpStatusCode.Conflict, "review");
         Assert.Equal(HttpStatusCode.NotFound, (await PatchAsync(client, bobs, new { review = "ignored" })).StatusCode);

@@ -748,7 +748,7 @@ public sealed partial class DocumentApiService
         ReviewState ReviewState, long? ArchiveSerialNumber, string OriginalFileName, long FileSize, int PageCount, string? ContentHash,
         string? InvoiceNumber, decimal? NetAmount, decimal? TaxAmount, decimal? GrossAmount, string? Currency, DateTime? DueDate,
         bool IsEInvoice, bool HasEInvoiceXml, string? SellerVatId, string? SellerIban, string? BuyerName, string? BuyerReference,
-        OcrState OcrState, NamedRef? StorageLocation, long? OwnerId, NamedRef? Owner, bool IsCommon, UpdateState UpdateState);
+        OcrState OcrState, NamedRef? StorageLocation, long? OwnerId, NamedRef? Owner, bool IsCommon, bool IsStaged, UpdateState UpdateState);
 
     private static IQueryable<Row> Project(IQueryable<Document> query)
         => query.Select(d => new Row(
@@ -764,7 +764,7 @@ public sealed partial class DocumentApiService
             d.StorageLocation != null ? new NamedRef(d.StorageLocation.Id, d.StorageLocation.Name) : null,
             d.OwnerId,
             d.Owner != null ? new NamedRef(d.Owner.Id, d.Owner.DisplayName != "" ? d.Owner.DisplayName : d.Owner.Username) : null,
-            d.IsCommon, d.UpdateState));
+            d.IsCommon, d.IsStaged, d.UpdateState));
 
     /// <summary>The items of <paramref name="rows"/>, with what the person of the key may do with each (one more query for the whole list).</summary>
     private async Task<List<DocumentItem>> ItemsAsync(IReadOnlyList<Row> rows, CancellationToken ct)
@@ -827,6 +827,7 @@ public sealed partial class DocumentApiService
         StorageLocation = r.StorageLocation,
         Owner = r.Owner,
         IsCommon = r.IsCommon,
+        IsStaged = r.IsStaged,
         CanEdit = canEdit,
         IsOwner = _user.IsAdmin || (_user.UserId is long uid && r.OwnerId == uid),
         Deleted = r.UpdateState == UpdateState.Deleted,

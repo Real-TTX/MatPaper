@@ -76,7 +76,8 @@ A desktop app (ThixPaper) gets its key without a password or a pasted key, in th
      "verificationUrl": "https://matpaper.example.com/Account/Apps/Link?code=WXYZ-1234", "interval": 5, "expiresIn": 600 }
    ```
 
-   `client` is cut to 40 characters, `deviceName` to 120 (control characters removed); empty, they are `app` and "unknown device".
+   MatPaper names the apps it knows on its pages (`thixpaper` = ThixPaper, `matpaper-ios` = MatPaper (iOS), the iPhone app); any other
+   `client` is shown as it is. `client` is cut to 40 characters, `deviceName` to 120 (control characters removed); empty, they are `app` and "unknown device".
    `deviceCode` (32 random bytes, base64url) is the app's secret. `verificationUrl` is at the public address of MatPaper (`MAT_PUBLIC_URL`,
    `MATPAPER_PUBLIC_URL` or System → Settings, as for the OAuth redirect; without one, the address of the request). The call is rate limited
    (20 a minute per caller address, then `429`).

@@ -51,6 +51,27 @@ public sealed partial class DeviceSignInTests(PaperFactory site) : IClassFixture
         Assert.False(string.IsNullOrWhiteSpace(other.DeviceName));
     }
 
+    [Fact]
+    public void The_apps_MatPaper_knows_have_their_names_any_other_client_its_own()
+    {
+        Assert.Equal("ThixPaper", DeviceSignInService.AppName("thixpaper"));
+        Assert.Equal("MatPaper (iOS)", DeviceSignInService.AppName("matpaper-ios"));
+        Assert.Equal("MatPaper (iOS)", DeviceSignInService.AppName("MatPaper-iOS"));
+        Assert.Equal("some-script", DeviceSignInService.AppName("some-script"));
+        Assert.Equal(string.Empty, DeviceSignInService.AppName(null));
+    }
+
+    [DbFact]
+    public async Task The_confirm_page_names_the_iPhone_app()
+    {
+        var browser = await SignedInAsync("ios-anna", "Anna iPhone");
+        var start = await StartAsync("matpaper-ios", "iPhone von Anna");
+        var html = await (await browser.GetAsync("/Account/Apps/Link?code=" + start.GetProperty("userCode").GetString())).Content.ReadAsStringAsync();
+        Assert.Contains("MatPaper (iOS)", html);
+        Assert.Contains("iPhone von Anna", html);
+        Assert.DoesNotContain("matpaper-ios", html);
+    }
+
     [DbFact]
     public async Task Allowed_in_the_browser_the_device_gets_a_working_key_exactly_once()
     {

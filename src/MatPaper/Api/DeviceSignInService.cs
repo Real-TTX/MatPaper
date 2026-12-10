@@ -81,6 +81,8 @@ public sealed class DeviceSignInService(
     private static readonly Dictionary<string, string> AppNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["thixpaper"] = "ThixPaper",
+        // the iPhone app (MatMobile Apps/MatPaper)
+        ["matpaper-ios"] = "MatPaper (iOS)",
     };
 
     /// <summary>How an app is named on the pages ("thixpaper" is "ThixPaper").</summary>

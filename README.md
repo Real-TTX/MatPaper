@@ -4,6 +4,14 @@ MatPaper is a self-hosted, Dockerized document management system (DMS) — a lig
 alternative to [Paperless-NGX](https://github.com/paperless-ngx/paperless-ngx) built on a
 modern .NET stack.
 
+## Varianten
+
+| | Repo |
+|---|---|
+| Web (Server, PWA) | **MatPaper** (dieses Repo) |
+| Desktop (Windows, macOS) | [MatPaperDesktop](https://github.com/Real-TTX/MatPaperDesktop) |
+| iOS, später Android | [MatPaperMobile](https://github.com/Real-TTX/MatPaperMobile) (`ios/`, `android/`; gemeinsames Swift-Paket [MatKit](https://github.com/Real-TTX/MatKit)) |
+
 ## Quick start
 
 Ready-made images are published to the GitHub Container Registry:

@@ -184,6 +184,11 @@ a.mp-inbox-item__thumb:hover { border-color: var(--mat-accent); }
 .mp-inbox-grid > .mat-field, .mp-inbox-more > .mat-field { min-width: 0; }
 .mp-inbox-more { display: contents; }
 .mp-inbox-field--wide { grid-column: span 2; }
+/* Why the learning gives the correspondent: a quiet line under the fields, the whole width (inbox.js hides it once another is picked). */
+.mp-inbox-reason { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: var(--mat-space-2); margin: 0 0 var(--mat-space-2); font-size: var(--mat-fs-sm); color: var(--mat-text-muted); }
+.mp-inbox-reason > .mat-icon, .mp-inbox-reason > svg { flex: none; margin-top: 2px; color: var(--mat-accent-text); }
+.mp-inbox-reason strong { color: var(--mat-text); font-weight: 600; }
+.mp-inbox-reason a { color: var(--mat-accent-text); overflow-wrap: anywhere; }
 .mp-inbox-more-toggle, .mp-inbox-view-btn { display: none; }
 .mp-inbox-radios { min-height: var(--mat-control-h); align-items: center; }
 

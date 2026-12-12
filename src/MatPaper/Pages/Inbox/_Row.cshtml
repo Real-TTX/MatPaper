@@ -51,6 +51,11 @@
                                value="@(row.DocumentTypeId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]' />
                     <mp-date name="documentDate" id="@($"documentDate_{suffix}")" value="row.DocumentDate" label='@L["Date"]' />
 
+                    @if (m.Reasons.TryGetValue(row.Id, out var why))
+                    {
+                        <partial name="_RowReason" model="why" />
+                    }
+
                     <button type="button" class="mat-btn mat-btn--ghost mat-btn--sm mp-inbox-more-toggle" data-inbox-more aria-expanded="false">
                         <span>@L["More fields"]</span>
                         <mp-icon name="chevron-down" />

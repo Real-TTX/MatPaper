@@ -3,6 +3,7 @@
 //  - phones: project, tags and filing sit behind "More fields" (data-inbox-more);
 //  - documents that are still being processed (OCR): ask for their state and reload once suggestions are there - unless the person has started
 //    editing a row, then a note offers the reload instead;
+//  - the reason of the learning (data-learned-reason) is about the correspondent it gave: once another one is picked, it goes;
 //  - the selection: the toolkit (data-selectable) ticks, counts, marks the cards (data-select-item) and shows the bar; this adds "select all N" over
 //    all pages and the label of the button that opens the values for the selection.
 (function () {
@@ -18,6 +19,15 @@
         if (!item) { return; }
         var open = item.classList.toggle("is-expanded");
         toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    });
+
+    // ---- The reason of the learning belongs to the correspondent it gave
+    doc.addEventListener("change", function (event) {
+        var t = event.target;
+        if (!t || !t.matches || !t.matches(".mat-picker__input[name=\"CorrespondentId\"]")) { return; }
+        var item = t.closest(".mp-inbox-item");
+        var reason = item && item.querySelector("[data-learned-reason]");
+        if (reason) { reason.hidden = true; }
     });
 
     // ---- While documents are still being processed

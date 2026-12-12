@@ -145,6 +145,9 @@ sign-in page.
   — with a password / app password or **OAuth** (Gmail, Office 365, Google Drive, OneDrive) —
   and reused by storage locations and import tasks
 - Full-text search over title and OCR text
+- **The inbox learns**: a new letter gets the correspondent (and, for a near twin, the type) of the confirmed documents it
+  resembles, and says why — how many, the most alike with a link, the shared IBAN or customer number
+  ([docs/LEARNING.md](docs/LEARNING.md), measured on a synthetic set of letters)
 - **Archive numbers** (optional, System → Archive numbers): labels with QR codes / bar codes to stick on the paper
   originals, read again when a scan is added or with the phone camera; separator sheets cut a scanned stack into
   documents; a stamp copy of a PDF with its number

@@ -36,6 +36,7 @@ public class IndexModel : PageModel
     private readonly DocumentActions _actions;
     private readonly IStringLocalizer<SharedResource> _l;
     private readonly LearnedSuggestions _learned;
+    private LearnedIndex? _learnedIndex;
 
     public IndexModel(
         AppDbContext db,
@@ -150,6 +151,24 @@ public class IndexModel : PageModel
         string? Currency);
 
     public record LocationOption(long Id, string Name, bool IsDefault);
+
+    /// <summary>
+    /// Why a row has the correspondent it has, when the learning of the inbox gives it: the confirmed documents like it of that
+    /// correspondent (how many, the most alike with its likeness) and the identifiers of that correspondent the document carries.
+    /// </summary>
+    /// <param name="KeyKinds">Kinds of the shared identifiers: <c>iban</c>, <c>vat</c>, <c>tax</c>, <c>web</c>, <c>ref</c>.</param>
+    /// <param name="TypeToo">The type of the row is the one of that most alike document (a near twin).</param>
+    public record LearnedReason(
+        string CorrespondentName,
+        int Supporting,
+        long SimilarDocumentId,
+        string SimilarTitle,
+        int Percent,
+        IReadOnlyList<string> KeyKinds,
+        bool TypeToo);
+
+    /// <summary>The reasons of the learning per row (by document id); a row whose correspondent the learning would not give has none.</summary>
+    public IReadOnlyDictionary<long, LearnedReason> Reasons { get; private set; } = new Dictionary<long, LearnedReason>();
 
     /// <summary>What the shared row partial needs: the row plus the page it lives on.</summary>
     public record RowContext(IndexModel Page, InboxRow Row)
@@ -649,6 +668,52 @@ public class IndexModel : PageModel
 
         await TakeOverExactCorrespondentsAsync(ct);
         await LoadOptionsAsync(ct);
+        await ExplainLearnedAsync(ct);
+    }
+
+    /// <summary>
+    /// For every row with a correspondent: when the earlier documents the user took over point to that same correspondent, the reason
+    /// - so the user sees where a correspondent came from that the text does not name, and can check it against the document it
+    /// resembles. Whether the analysis, the inbox or the user set it does not matter: the reason holds either way.
+    /// </summary>
+    private async Task ExplainLearnedAsync(CancellationToken ct)
+    {
+        var rows = Rows.Where(r => r.CorrespondentId is not null && r.OcrState != OcrState.Pending && r.OcrState != OcrState.Deferred)
+            .ToDictionary(r => r.Id);
+        if (rows.Count == 0) { return; }
+
+        _learnedIndex ??= await _learned.IndexAsync(_db, ct);
+        if (_learnedIndex.Count == 0) { return; }
+
+        var ids = rows.Keys.ToList();
+        var texts = await _db.Documents.AsNoTracking()
+            .Where(d => ids.Contains(d.Id) && d.OcrText != null && d.OcrText != "")
+            .Select(d => new { d.Id, Text = d.OcrText!.Substring(0, DocumentFingerprint.TextLength), d.OwnerId, d.SellerVatId, d.SellerIban })
+            .ToListAsync(ct);
+
+        var names = CorrespondentOptions.Where(o => o.Value is not null).ToDictionary(o => o.Value!, o => o.Text);
+        var reasons = new Dictionary<long, LearnedReason>();
+        foreach (var t in texts)
+        {
+            var row = rows[t.Id];
+            var match = LearnedSuggestions.Match(_learnedIndex, t.Id, t.OwnerId, DocumentFingerprint.From(t.Text, t.SellerVatId, t.SellerIban));
+            if (match is null || match.CorrespondentId != row.CorrespondentId
+                || !names.TryGetValue(match.CorrespondentId.ToString(global::System.Globalization.CultureInfo.InvariantCulture), out var name))
+            {
+                continue;
+            }
+
+            reasons[t.Id] = new LearnedReason(
+                name,
+                match.Supporting,
+                match.SimilarDocumentId,
+                match.SimilarTitle,
+                (int)Math.Round(match.Similarity * 100),
+                match.KeyKinds ?? Array.Empty<string>(),
+                match.DocumentTypeId is long type && type == row.DocumentTypeId);
+        }
+
+        Reasons = reasons;
     }
 
     /// <summary>
@@ -677,7 +742,6 @@ public class IndexModel : PageModel
 
         var assigned = new Dictionary<long, long>();
         var types = new Dictionary<long, long>();
-        LearnedIndex? learned = null;
         foreach (var text in texts)
         {
             foreach (var name in CorrespondentSuggester.Suggest(text.OcrText, 4))
@@ -689,8 +753,8 @@ public class IndexModel : PageModel
             if (assigned.ContainsKey(text.Id)) { continue; }
 
             // No name in the text: what the user gave documents like this one before (also those analysed before the learning knew them).
-            learned ??= await _learned.IndexAsync(_db, ct);
-            var match = LearnedSuggestions.Match(learned, text.Id, text.OwnerId, DocumentFingerprint.From(text.OcrText, text.SellerVatId, text.SellerIban));
+            _learnedIndex ??= await _learned.IndexAsync(_db, ct);
+            var match = LearnedSuggestions.Match(_learnedIndex, text.Id, text.OwnerId, DocumentFingerprint.From(text.OcrText, text.SellerVatId, text.SellerIban));
             if (match is not null && known.Any(k => k.Id == match.CorrespondentId))
             {
                 assigned[text.Id] = match.CorrespondentId;

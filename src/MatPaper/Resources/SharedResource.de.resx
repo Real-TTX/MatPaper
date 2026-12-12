@@ -1417,4 +1417,13 @@
   <data name="filingMode only goes with review: reviewed." xml:space="preserve"><value>filingMode gibt es nur zusammen mit review: reviewed.</value></data>
   <data name="view is web or api." xml:space="preserve"><value>view ist web oder api.</value></data>
   <data name="review is &quot;reviewed&quot;, &quot;pending&quot; or &quot;ignored&quot;." xml:space="preserve"><value>review ist „reviewed“, „pending“ oder „ignored“.</value></data>
+  <data name="Suggested because it is like a confirmed document of {0}." xml:space="preserve"><value>Vorgeschlagen, weil es einem bestätigten Dokument von {0} ähnelt.</value></data>
+  <data name="Suggested because it is like {0} confirmed documents of {1}." xml:space="preserve"><value>Vorgeschlagen, weil es {0} bestätigten Dokumenten von {1} ähnelt.</value></data>
+  <data name="Most alike: {0} ({1} % similar)." xml:space="preserve"><value>Am ähnlichsten: {0} ({1} % ähnlich).</value></data>
+  <data name="Same {0}." xml:space="preserve"><value>Gleiche {0}.</value></data>
+  <data name="IBAN" xml:space="preserve"><value>IBAN</value></data>
+  <data name="tax number" xml:space="preserve"><value>Steuernummer</value></data>
+  <data name="web address" xml:space="preserve"><value>Webadresse</value></data>
+  <data name="customer number" xml:space="preserve"><value>Kundennummer</value></data>
+  <data name="The type comes from there as well." xml:space="preserve"><value>Der Typ stammt ebenfalls von dort.</value></data>
 </root>

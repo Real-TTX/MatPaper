@@ -25,7 +25,7 @@ const NCC = async ({ out, flat }) => {
 
 (async () => {
   const server = await start(0), base = 'http://127.0.0.1:' + server.address().port;
-  const helperBrowser = await chromium.launch({ channel: process.env.SCANNER_BENCH_BROWSER || 'msedge', headless: true });
+  const helperBrowser = await chromium.launch({ ...__launchTarget(process.env.SCANNER_BENCH_BROWSER || 'msedge'), headless: true });
   const helper = await (await helperBrowser.newContext()).newPage(); await helper.goto(base + '/bench.html'); await helper.addScriptTag({ url: base + '/scene-lib.js' });
   await helper.evaluate(async (urls) => { window.PHOTOS = await Promise.all(urls.map(u => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(u); im.src = u; }))); }, listPhotos());
   const results = [];
@@ -34,7 +34,7 @@ const NCC = async ({ out, flat }) => {
     const jpg = fs.readFileSync(path.join(__dirname, 'scenes', cat, seed + '.jpg'));
     const file = path.join(__dirname, 'scene-live.mjpeg'); fs.writeFileSync(file, Buffer.concat(Array.from({ length: 40 }, () => jpg)));
     const flat = await helper.evaluate(async ({ cat, seed }) => { const sc = await SceneLib.render(cat, +seed, PHOTOS); const c = sc.paper; return c ? c.toDataURL('image/png').split(',')[1] : null; }, { cat, seed });
-    const browser = await chromium.launch({ channel: process.env.SCANNER_BENCH_BROWSER || 'msedge', headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + file] });
+    const browser = await chromium.launch({ ...__launchTarget(process.env.SCANNER_BENCH_BROWSER || 'msedge'), headless: true, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + file] });
     const ctx = await browser.newContext({ viewport: { width: vw, height: vh }, permissions: ['camera'] });
     const page = await ctx.newPage(); const errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
     await page.goto(base + '/scan-harness.html');
@@ -74,3 +74,20 @@ const NCC = async ({ out, flat }) => {
   console.log('scanner: captured ' + results.filter(r => r.captured).length + '/' + results.length + ', crop looks right (NCC>=0.8) ' + ok + '/' + results.length);
   await helperBrowser.close(); server.close();
 })().catch(e => { console.error(e); process.exit(1); });
+
+// Never Edge or Chrome on Windows: Playwright gives every launch a fresh profile, and each such start
+// counts as a failed Windows sign-in (ten lock the account). There Playwright's own headless shell
+// (npx playwright-core install chromium-headless-shell); elsewhere (CI on Linux) the channel stays as it was.
+function __launchTarget(channel) {
+  if (process.platform !== 'win32') return channel ? { channel } : {};
+  const fs = process.getBuiltinModule('fs'), path = process.getBuiltinModule('path');
+  const custom = process.env.PLAYWRIGHT_BROWSERS_PATH;
+  const root = custom && custom !== '0' ? custom : path.join(process.env.LOCALAPPDATA || '', 'ms-playwright');
+  const shells = fs.existsSync(root) ? fs.readdirSync(root).filter(d => d.startsWith('chromium_headless_shell-')) : [];
+  shells.sort((a, b) => Number(b.split('-')[1]) - Number(a.split('-')[1]));
+  for (const d of shells) {
+    const exe = path.join(root, d, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe');
+    if (fs.existsSync(exe)) return { executablePath: exe };
+  }
+  throw new Error(`No Playwright headless shell under ${root}: run "npx playwright-core install chromium-headless-shell" (never Edge or Chrome on Windows).`);
+}

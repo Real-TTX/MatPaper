@@ -1,0 +1,44 @@
+@page "/Documents/Mail"
+@using MatPaper.Services
+@model MatPaper.Pages.Documents.MailModel
+@{
+    ViewData["Title"] = L["Send by mail"].Value;
+    ViewData["Breadcrumb"] = L["Documents / Send by mail"].Value;
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    @foreach (var d in Model.Documents)
+    {
+        <input type="hidden" name="t" value="@d.Token" />
+    }
+    <partial name="_ValidationSummary" />
+    <div class="mat-card">
+        <div class="mat-card__head"><h2 class="mat-card__title">@L["Send by mail"]</h2></div>
+        <div class="mat-card__body mat-stack">
+            <p class="mat-muted">@(Model.Way switch
+            {
+                PaperMailWay.MatSmtp => L["Mails go through MatSMTP (set by Mattiverse)."].Value,
+                PaperMailWay.MatCloud => L["Mails go through MatCloud (from the address of the cloud, with the sender name below)."].Value,
+                _ => L["No mail goes out: connect MatCloud."].Value,
+            })</p>
+            <div class="mat-form__grid">
+                <mp-field asp-for="To" kind="email" label='@L["To"]' full="true" help='@L["Several addresses separated by commas. The address of the tax advisor is set under System › App connections."]' />
+                <mp-field asp-for="Cc" kind="email" label='@L["Cc"]' full="true" />
+                <mp-field asp-for="Subject" label='@L["Subject"]' full="true" />
+                <mp-field asp-for="Text" kind="textarea" label='@L["Text"]' full="true" rows="8" />
+            </div>
+            <h3 class="mat-card__title">@L["Attachments"]</h3>
+            <ul class="mat-stack">
+                @foreach (var d in Model.Documents)
+                {
+                    <li>@d.OriginalFileName <span class="mat-muted">· @d.Title</span></li>
+                }
+            </ul>
+        </div>
+    </div>
+    <mp-button-row>
+        <mp-button variant="primary" icon="mail">@L["Send"]</mp-button>
+        <mp-button variant="secondary" href="@(Model.Documents.Count == 1 ? $"/Documents/Edit?id={Model.Documents[0].Id}" : "/Documents")" icon="back">@L["Cancel"]</mp-button>
+    </mp-button-row>
+</form>

@@ -27,6 +27,19 @@ public class StorageConfig
     public string? InboxPath { get; set; }
 }
 
+/// <summary>Mails of MatPaper (documents to the tax advisor): where they go by default, the sender name and the address replies go to. How they are sent is PaperMailService.</summary>
+public class MailConfig
+{
+    /// <summary>The address of the tax advisor: the default recipient of "Per Mail senden".</summary>
+    public string? TaxAdvisorEmail { get; set; }
+
+    /// <summary>The name in From (null: "MatPaper").</summary>
+    public string? SenderName { get; set; }
+
+    /// <summary>Where replies go (null: the address of the person who sends).</summary>
+    public string? ReplyTo { get; set; }
+}
+
 public class DisplayConfig
 {
     /// <summary>
@@ -107,6 +120,7 @@ public class AppConfig
     public DisplayConfig Display { get; set; } = new();
     public OAuthConfig OAuth { get; set; } = new();
     public BarcodeConfig Barcodes { get; set; } = new();
+    public MailConfig Mail { get; set; } = new();
 
     /// <summary>True while the archive number feature is switched on.</summary>
     [JsonIgnore]

@@ -60,8 +60,10 @@
             <div class="mat-card__head"><h2 class="mat-card__title">@L["Backup settings"]</h2></div>
             <div class="mat-card__body">
                 <div class="mat-form__grid">
+                    <mp-field asp-for="Input.ToMatCloud" kind="switch" label='@L["Back up to MatCloud"]' full="true"
+                              help='@L["The backup goes to the account of MatCloud that MatPaper is connected with (System › App connections); MatCloud keeps at most 10."]' />
                     <mp-field asp-for="Input.TargetPath" label='@L["Target path"]' placeholder="/backup" mono="true" full="true"
-                              help='@L["Path inside the container, e.g. a mounted backup folder"]' />
+                              help='@L["Path inside the container, e.g. a mounted backup folder (not used with MatCloud)"]' />
                     <mp-field asp-for="Input.IncludeConfig" kind="switch" label='@L["Include configuration"]' full="true" />
                     <mp-field asp-for="Input.IncludeDocuments" kind="switch" label='@L["Include documents"]' full="true" />
                     <mp-field asp-for="Input.Retention" kind="number" label='@L["Retention"]' inputmode="numeric"

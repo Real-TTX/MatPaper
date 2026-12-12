@@ -15,6 +15,7 @@ public class ExportTaskForm
     public string? CronExpression { get; set; }
 
     // BackupSettings
+    public bool ToMatCloud { get; set; }
     public string TargetPath { get; set; } = string.Empty;
     public bool IncludeConfig { get; set; } = true;
     public bool IncludeDocuments { get; set; }
@@ -60,6 +61,7 @@ public sealed class ExportTaskService
         input.Type = entity.Type;
         input.IsEnabled = entity.IsEnabled;
         input.CronExpression = entity.CronExpression;
+        input.ToMatCloud = settings.ToMatCloud;
         input.TargetPath = settings.TargetPath;
         input.IncludeConfig = settings.IncludeConfig;
         input.IncludeDocuments = settings.IncludeDocuments;
@@ -99,7 +101,7 @@ public sealed class ExportTaskService
         }
         else
         {
-            if (string.IsNullOrWhiteSpace(input.TargetPath))
+            if (!input.ToMatCloud && string.IsNullOrWhiteSpace(input.TargetPath))
             {
                 Add(nameof(ExportTaskForm.TargetPath), _l["Target path is required."]);
             }
@@ -143,6 +145,7 @@ public sealed class ExportTaskService
             })
             : TaskSettingsJson.Write(new BackupSettings
             {
+                ToMatCloud = input.ToMatCloud,
                 TargetPath = input.TargetPath?.Trim() ?? string.Empty,
                 IncludeConfig = input.IncludeConfig,
                 IncludeDocuments = input.IncludeDocuments,

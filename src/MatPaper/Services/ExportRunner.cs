@@ -4,6 +4,7 @@ using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Configuration;
 using MatPaper.Data;
+using MatPlatform;
 
 namespace MatPaper.Services;
 
@@ -21,13 +22,15 @@ public sealed class ExportRunner
     private readonly AppConfig _config;
     private readonly DocumentStorageService _storage;
     private readonly ILogger<ExportRunner> _logger;
+    private readonly MatCloudConnection _cloud;
 
-    public ExportRunner(AppDbContext db, AppConfig config, DocumentStorageService storage, ILogger<ExportRunner> logger)
+    public ExportRunner(AppDbContext db, AppConfig config, DocumentStorageService storage, ILogger<ExportRunner> logger, MatCloudConnection cloud)
     {
         _db = db;
         _config = config;
         _storage = storage;
         _logger = logger;
+        _cloud = cloud;
     }
 
     public async Task<RunReport> RunAsync(ExportTask task, CancellationToken ct)
@@ -41,12 +44,14 @@ public sealed class ExportRunner
 
             var settings = TaskSettingsJson.Read<BackupSettings>(task.SettingsJson);
 
-            if (string.IsNullOrWhiteSpace(settings.TargetPath))
+            if (settings.ToMatCloud)
             {
-                return new RunReport(false, 0, "Target path not writable");
+                if (!await _cloud.IsConnectedAsync(ct))
+                {
+                    return new RunReport(false, 0, "MatPaper is not connected with MatCloud (System › App connections).");
+                }
             }
-
-            if (!TryEnsureDirectory(settings.TargetPath))
+            else if (string.IsNullOrWhiteSpace(settings.TargetPath) || !TryEnsureDirectory(settings.TargetPath))
             {
                 return new RunReport(false, 0, "Target path not writable");
             }
@@ -62,11 +67,29 @@ public sealed class ExportRunner
                 }
 
                 var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
-                var backupPath = Path.Combine(settings.TargetPath, $"matpaper-backup-{timestamp}.tar.gz");
+                var name = $"matpaper-backup-{timestamp}.tar.gz";
+                var backupPath = Path.Combine(settings.ToMatCloud ? Path.GetTempPath() : settings.TargetPath, settings.ToMatCloud ? $"matpaper-cloud-{Guid.NewGuid():N}.tar.gz" : name);
 
                 await WriteBackupArchiveAsync(backupPath, tempSqlPath, settings, ct);
 
                 long bytes = new FileInfo(backupPath).Length;
+                if (settings.ToMatCloud)
+                {
+                    try
+                    {
+                        await using var file = File.OpenRead(backupPath);
+                        var stored = await _cloud.UploadBackupAsync(name, file, keep: Math.Clamp(settings.Retention, 1, 10), encrypted: false, ct);
+                        return new RunReport(true, 1, $"Backup {name} uploaded to MatCloud ({bytes} bytes, SHA-256 {stored.Sha256})");
+                    }
+                    catch (MatCloudException ex)
+                    {
+                        return new RunReport(false, 0, "MatCloud: " + ex.Message);
+                    }
+                    finally
+                    {
+                        TryDelete(backupPath);
+                    }
+                }
 
                 PruneOldBackups(settings.TargetPath, settings.Retention);
 

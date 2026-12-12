@@ -161,7 +161,8 @@ sign-in page.
   through the browser (Account → Connected apps)
 - **Metadata files** (`.matpaper.json`) next to the documents, so an archive can be read back into a
   fresh database
-- Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks
+- Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks; backups also to **MatCloud**
+- **MatCloud** (System → App connections): connected with a code confirmed in MatCloud, documents go **by mail** (to the tax advisor by default) through it, backups are kept there
 - Themes per user, instance settings page (public address, time zone, default language),
   German and English UI
 - Per-user ownership, sharing and a common area; cookie-based authentication with roles
@@ -411,6 +412,20 @@ Database, data folder and inbox folder are read at startup.
 | `MATIDENTITY_INTERNAL_URL` | optional: where MatPaper reaches MatIdentity from inside Docker (`http://matidentity:2300`); the browser keeps using `MATIDENTITY_AUTHORITY` |
 
 None of the `MAT_*` / `MATIDENTITY_*` variables is required: MatPaper does its whole job without them.
+
+## MatCloud: mail and backups
+
+MatPaper connects to one account of MatCloud (MatDesign `docs/CLOUD.md` section 4, MatPlatform's `MatCloudConnection`, the app id `matpaper` of MatCloud's contract 1.30.0):
+System → App connections → **Mit MatCloud verbinden** shows a code, MatCloud's confirm page takes it, and the page notices it by itself. The token is kept in
+`{data}/matplatform/matcloud.json` (protected with Data Protection); **Trennen** signs the device out.
+
+- **Mail** (`PaperMailService`): through MatSMTP when Mattiverse bound it (`MATSMTP_*`), else through MatCloud (from the cloud's sender address with the sender name of
+  System → App connections → Mails of MatPaper, replies to the person who sends or to the address set there). MatPaper has no SMTP settings of its own.
+  **Per Mail senden** on a document (`/Documents/Mail?t=<token>`, the parameter repeated for several documents) attaches the files and suggests the tax advisor's address.
+- **Backups**: a backup task with **Nach MatCloud sichern** uploads its archive (`pg_dump`, configuration, documents as chosen) to MatCloud instead of the target
+  path; MatCloud keeps the last *Retention* (at most 10). They are listed on System → App connections and can be downloaded there; they are not encrypted yet.
+- Tests: `MatCloudTests` against `Support/FakeMatCloud` (the named HttpClient of the connection); the whole backup needs `pg_dump` of the server's version
+  (`MATPAPER_TEST_PG_DUMP=1`).
 
 ## Platform API and sign-in through MatIdentity
 

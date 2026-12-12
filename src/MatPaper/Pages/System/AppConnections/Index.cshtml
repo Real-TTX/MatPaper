@@ -1,14 +1,115 @@
 @page "/System/AppConnections"
+@using MatPlatform
+@using MatPaper.Services
 @model MatPaper.Pages.System.AppConnections.IndexModel
 @{
     ViewData["Breadcrumb"] = "System / App connections";
     ViewData["PageSub"] = L["What MatPaper uses of other apps and adds to a home screen"].Value;
     ViewData["Width"] = "narrow";
+    var s = Model.Status;
 }
 
 <div class="mat-stack">
     @* the Connections area of MatPlatform, the same in every Mat app: its forms post to /api/connections/form and come back here *@
     <mat-connections />
+
+    @* MatCloud (MatDesign docs/CLOUD.md section 4): mail and backups through one account *@
+    <form method="post" class="mat-form" novalidate>
+        <partial name="_ValidationSummary" />
+        <div class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">MatCloud</h2></div>
+            <div class="mat-card__body mat-stack">
+                @if (s.State == MatCloudState.Pending)
+                {
+                    <p>@L["Open MatCloud, sign in with the account of your company and confirm this code:"]</p>
+                    <p class="mat-mono mp-cloud-code" data-reload-after="3">@s.Code</p>
+                    <p class="mat-muted">@L["The code is valid for ten minutes. This page notices the confirmation by itself."]</p>
+                    <div class="mat-btn-row">
+                        <a class="mat-btn mat-btn--primary" href="@s.VerificationUrl" target="_blank" rel="noopener">@MatPaper.Controls.Ui.Icon("external")<span>@L["Open MatCloud"]</span></a>
+                        <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Poll">@MatPaper.Controls.Ui.Icon("refresh")<span>@L["Check now"]</span></button>
+                        <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="Cancel">@L["Cancel"]</button>
+                    </div>
+                }
+                else if (s.State is MatCloudState.Connected or MatCloudState.Lost)
+                {
+                    @if (s.State == MatCloudState.Lost)
+                    {
+                        <div class="mat-alert mat-alert--danger" role="status">@MatPaper.Controls.Ui.Icon("alert")<div class="mat-alert__body"><strong>@L["The connection is no longer valid."]</strong> @s.Message</div></div>
+                    }
+                    else if (Model.Problem is not null)
+                    {
+                        <div class="mat-alert mat-alert--warning" role="status">@MatPaper.Controls.Ui.Icon("alert")<div class="mat-alert__body">@Model.Problem</div></div>
+                    }
+                    <dl class="mat-kv">
+                        <dt>@L["Server"]</dt><dd>@s.Server?.TrimEnd('/')</dd>
+                        <dt>@L["Account"]</dt><dd>@(string.IsNullOrEmpty(s.DisplayName) ? s.UserName : $"{s.DisplayName} ({s.UserName})")</dd>
+                        <dt>@L["Device in MatCloud"]</dt><dd>@s.DeviceName</dd>
+                        @if (Model.CloudMail is { } cm)
+                        {
+                            <dt>@L["Mail"]</dt><dd>@(cm.Available ? L["from {0}, today {1} of {2}", cm.SenderAddress ?? "", cm.SentToday, cm.DailyLimit].Value : L["This MatCloud sends no mail."].Value)</dd>
+                        }
+                    </dl>
+                    @if (Model.Backups is { } b)
+                    {
+                        <h3 class="mat-card__title">@L["Backups in MatCloud"]</h3>
+                        @if (b.Items.Count == 0)
+                        {
+                            <p class="mat-muted">@L["No backup yet: a backup task with \"Back up to MatCloud\" puts them there (System › Export tasks)."]</p>
+                        }
+                        else
+                        {
+                            <ul class="mat-stack">
+                                @foreach (var item in b.Items)
+                                {
+                                    <li><a href="?handler=Backup&amp;id=@Uri.EscapeDataString(item.Id)">@item.Name</a> <span class="mat-muted">· @item.CreatedAt.ToLocalTime().ToString("g") · @(item.Size / 1024 / 1024) MB · @item.DeviceName</span></li>
+                                }
+                            </ul>
+                        }
+                    }
+                    <div class="mat-btn-row">
+                        @if (s.State == MatCloudState.Lost)
+                        {
+                            <button type="submit" class="mat-btn mat-btn--primary" asp-page-handler="Connect" name="Server" value="@s.Server">@MatPaper.Controls.Ui.Icon("link")<span>@L["Connect again"]</span></button>
+                        }
+                        <button type="submit" class="mat-btn mat-btn--danger" asp-page-handler="Disconnect" data-confirm='@L["Disconnect MatPaper from MatCloud? Mails and backups then no longer go there; the backups in MatCloud stay."]'>@L["Disconnect"]</button>
+                    </div>
+                }
+                else
+                {
+                    @if (!string.IsNullOrEmpty(s.Message))
+                    {
+                        <div class="mat-alert mat-alert--warning" role="status">@MatPaper.Controls.Ui.Icon("alert")<div class="mat-alert__body">@s.Message</div></div>
+                    }
+                    <p class="mat-muted">@L["MatPaper signs in to MatCloud like a device: you get a code and confirm it there with the account of your company. Then MatPaper can send documents by mail through MatCloud and keep its backups there."]</p>
+                    <mp-field asp-for="Server" kind="url" label='@L["Server"]' placeholder="https://matcloud.info" autocomplete="off" full="true" />
+                    <div class="mat-btn-row">
+                        <button type="submit" class="mat-btn mat-btn--primary" asp-page-handler="Connect">@MatPaper.Controls.Ui.Icon("link")<span>@L["Connect with MatCloud"]</span></button>
+                    </div>
+                }
+            </div>
+        </div>
+    </form>
+
+    <form method="post" class="mat-form" asp-page-handler="Mail" novalidate>
+        <div class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">@L["Mails of MatPaper"]</h2></div>
+            <div class="mat-card__body mat-stack">
+                <p class="mat-muted">@(Model.Way switch
+                {
+                    PaperMailWay.MatSmtp => L["Mails go through MatSMTP (set by Mattiverse)."].Value,
+                    PaperMailWay.MatCloud => L["Mails go through MatCloud (from the address of the cloud, with the sender name below)."].Value,
+                    _ => L["No mail goes out: connect MatCloud."].Value,
+                })</p>
+                <div class="mat-form__grid">
+                    <mp-field asp-for="Mail.TaxAdvisorEmail" kind="email" label='@L["Tax advisor"]' placeholder="kanzlei@example.com" full="true"
+                              help='@L["The address \"Send by mail\" suggests for documents."]' />
+                    <mp-field asp-for="Mail.SenderName" label='@L["Sender name"]' placeholder="MatPaper" />
+                    <mp-field asp-for="Mail.ReplyTo" kind="email" label='@L["Replies to"]' help='@L["Empty: the address of the person who sends."]' />
+                </div>
+                <div class="mat-btn-row"><button type="submit" class="mat-btn mat-btn--primary">@L["Save"]</button></div>
+            </div>
+        </div>
+    </form>
 
     <p class="mat-muted">@L["Mailboxes, shares and cloud drives have a page of their own:"] <a href="/System/Connections">@L["Connections"]</a></p>
 </div>

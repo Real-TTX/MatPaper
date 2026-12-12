@@ -186,6 +186,9 @@ public class CommonImportSettings
 /// </summary>
 public class BackupSettings
 {
+    /// <summary>True: the backup goes to the connected MatCloud (MatDesign docs/CLOUD.md section 5) instead of <see cref="TargetPath"/>; MatCloud keeps the last <see cref="Retention"/> (at most 10).</summary>
+    public bool ToMatCloud { get; set; }
+
     public string TargetPath { get; set; } = "";
     public bool IncludeConfig { get; set; } = true;
     public bool IncludeDocuments { get; set; }

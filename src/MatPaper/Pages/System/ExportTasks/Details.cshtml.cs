@@ -54,7 +54,7 @@ public class DetailsModel : PageModel
             What.Add((_l["Database"].Value, _l["Always included"].Value));
             What.Add((_l["Configuration"].Value, b.IncludeConfig ? _l["Included"].Value : "—"));
             What.Add((_l["Documents"].Value, b.IncludeDocuments ? _l["Included"].Value : "—"));
-            Destination.Add((_l["Target path"].Value, b.TargetPath));
+            Destination.Add(b.ToMatCloud ? (_l["Target"].Value, "MatCloud") : (_l["Target path"].Value, b.TargetPath));
             Destination.Add((_l["Retention"].Value, _l["{0} backups are kept", b.Retention].Value));
         }
 

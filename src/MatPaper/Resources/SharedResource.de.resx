@@ -1426,4 +1426,50 @@
   <data name="web address" xml:space="preserve"><value>Webadresse</value></data>
   <data name="customer number" xml:space="preserve"><value>Kundennummer</value></data>
   <data name="The type comes from there as well." xml:space="preserve"><value>Der Typ stammt ebenfalls von dort.</value></data>
+  <data name="Server" xml:space="preserve"><value>Server</value></data>
+  <data name="Mail" xml:space="preserve"><value>Mail</value></data>
+  <data name="Saved." xml:space="preserve"><value>Gespeichert.</value></data>
+  <data name="Send" xml:space="preserve"><value>Senden</value></data>
+  <data name="Cc" xml:space="preserve"><value>Cc</value></data>
+  <data name="Text" xml:space="preserve"><value>Text</value></data>
+  <data name="Back up to MatCloud" xml:space="preserve"><value>Nach MatCloud sichern</value></data>
+  <data name="The backup goes to the account of MatCloud that MatPaper is connected with (System › App connections); MatCloud keeps at most 10." xml:space="preserve"><value>Die Sicherung geht in das Konto der MatCloud, mit dem MatPaper verbunden ist (System › App-Verbindungen); MatCloud behält höchstens 10.</value></data>
+  <data name="Path inside the container, e.g. a mounted backup folder (not used with MatCloud)" xml:space="preserve"><value>Pfad im Container, z. B. ein eingebundener Sicherungsordner (bei MatCloud nicht verwendet)</value></data>
+  <data name="Enter the address of the MatCloud, e.g. https://matcloud.info." xml:space="preserve"><value>Bitte die Adresse der MatCloud angeben, z. B. https://matcloud.info.</value></data>
+  <data name="MatPaper is no longer connected with MatCloud." xml:space="preserve"><value>MatPaper ist nicht mehr mit MatCloud verbunden.</value></data>
+  <data name="This is not a mail address." xml:space="preserve"><value>Das ist keine Mailadresse.</value></data>
+  <data name="Open MatCloud, sign in with the account of your company and confirm this code:" xml:space="preserve"><value>Öffnen Sie MatCloud, melden Sie sich mit dem Konto Ihres Unternehmens an und bestätigen Sie diesen Code:</value></data>
+  <data name="The code is valid for ten minutes. This page notices the confirmation by itself." xml:space="preserve"><value>Der Code gilt zehn Minuten. Diese Seite bemerkt die Bestätigung von selbst.</value></data>
+  <data name="Open MatCloud" xml:space="preserve"><value>MatCloud öffnen</value></data>
+  <data name="Check now" xml:space="preserve"><value>Jetzt prüfen</value></data>
+  <data name="The connection is no longer valid." xml:space="preserve"><value>Die Verbindung gilt nicht mehr.</value></data>
+  <data name="Device in MatCloud" xml:space="preserve"><value>Gerät in MatCloud</value></data>
+  <data name="from {0}, today {1} of {2}" xml:space="preserve"><value>von {0}, heute {1} von {2}</value></data>
+  <data name="This MatCloud sends no mail." xml:space="preserve"><value>Diese MatCloud versendet keine Mails.</value></data>
+  <data name="Backups in MatCloud" xml:space="preserve"><value>Sicherungen in MatCloud</value></data>
+  <data name="No backup yet: a backup task with &quot;Back up to MatCloud&quot; puts them there (System › Export tasks)." xml:space="preserve"><value>Noch keine Sicherung: Eine Sicherungsaufgabe mit „Nach MatCloud sichern“ legt sie dort ab (System › Export-Aufgaben).</value></data>
+  <data name="Connect again" xml:space="preserve"><value>Neu verbinden</value></data>
+  <data name="Disconnect MatPaper from MatCloud? Mails and backups then no longer go there; the backups in MatCloud stay." xml:space="preserve"><value>MatPaper von MatCloud trennen? Mails und Sicherungen gehen dann nicht mehr dorthin; die Sicherungen in MatCloud bleiben.</value></data>
+  <data name="MatPaper signs in to MatCloud like a device: you get a code and confirm it there with the account of your company. Then MatPaper can send documents by mail through MatCloud and keep its backups there." xml:space="preserve"><value>MatPaper meldet sich wie ein Gerät bei MatCloud an: Sie bekommen einen Code und bestätigen ihn dort mit dem Konto Ihres Unternehmens. Danach kann MatPaper Dokumente per Mail über MatCloud senden und seine Sicherungen dort ablegen.</value></data>
+  <data name="Connect with MatCloud" xml:space="preserve"><value>Mit MatCloud verbinden</value></data>
+  <data name="Mails of MatPaper" xml:space="preserve"><value>Mails von MatPaper</value></data>
+  <data name="Mails go through MatSMTP (set by Mattiverse)." xml:space="preserve"><value>Mails gehen über MatSMTP (von Mattiverse eingerichtet).</value></data>
+  <data name="Mails go through MatCloud (from the address of the cloud, with the sender name below)." xml:space="preserve"><value>Mails gehen über MatCloud (von der Adresse der Cloud, mit dem Absendernamen unten).</value></data>
+  <data name="No mail goes out: connect MatCloud." xml:space="preserve"><value>Es geht keine Mail hinaus: Verbinden Sie MatCloud.</value></data>
+  <data name="Tax advisor" xml:space="preserve"><value>Steuerberater</value></data>
+  <data name="The address &quot;Send by mail&quot; suggests for documents." xml:space="preserve"><value>Die Adresse, die „Per Mail senden“ für Dokumente vorschlägt.</value></data>
+  <data name="Sender name" xml:space="preserve"><value>Absendername</value></data>
+  <data name="Replies to" xml:space="preserve"><value>Antworten an</value></data>
+  <data name="Empty: the address of the person who sends." xml:space="preserve"><value>Leer: die Adresse der Person, die sendet.</value></data>
+  <data name="Send by mail" xml:space="preserve"><value>Per Mail senden</value></data>
+  <data name="Documents / Send by mail" xml:space="preserve"><value>Dokumente / Per Mail senden</value></data>
+  <data name="Several addresses separated by commas. The address of the tax advisor is set under System › App connections." xml:space="preserve"><value>Mehrere Adressen durch Kommas getrennt. Die Adresse des Steuerberaters steht unter System › App-Verbindungen.</value></data>
+  <data name="Enter at least one address." xml:space="preserve"><value>Bitte mindestens eine Adresse angeben.</value></data>
+  <data name="{0} is not a mail address." xml:space="preserve"><value>{0} ist keine Mailadresse.</value></data>
+  <data name="The subject is missing." xml:space="preserve"><value>Der Betreff fehlt.</value></data>
+  <data name="A file could not be read: {0}" xml:space="preserve"><value>Eine Datei ließ sich nicht lesen: {0}</value></data>
+  <data name="Sent to {0}." xml:space="preserve"><value>An {0} gesendet.</value></data>
+  <data name="Hello," xml:space="preserve"><value>Guten Tag,</value></data>
+  <data name="attached are the documents:" xml:space="preserve"><value>anbei die Dokumente:</value></data>
+  <data name="Kind regards" xml:space="preserve"><value>Viele Grüße</value></data>
 </root>

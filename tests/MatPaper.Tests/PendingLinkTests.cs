@@ -48,6 +48,19 @@ public sealed class PendingLinkTests(IdentityFactory site) : IClassFixture<Ident
     }
 
     [DbFact]
+    public async Task An_address_MatIdentity_did_not_confirm_links_nothing_and_keeps_no_pending_link()
+    {
+        var (claimer, email) = await CreateUserAsync("claimer-password");
+
+        var (target, http) = await MatIdentitySignInAsync(Person(email, verified: false));
+
+        Assert.Equal("/Account/Login?local=1&ssoError=1&unverified=1", target);
+        Assert.DoesNotContain(http.Response.Headers.SetCookie, c => c!.StartsWith(MatIdentityPendingLink.CookieName + "=", StringComparison.Ordinal));
+        Assert.DoesNotContain(http.Response.Headers.SetCookie, c => c!.StartsWith(SessionCookie + "=", StringComparison.Ordinal));
+        Assert.Null((await UserAsync(claimer.Id)).ExternalSubject);
+    }
+
+    [DbFact]
     public async Task The_local_sign_in_of_the_matched_account_links_it_with_the_role_and_the_id_token()
     {
         var (owner, email) = await CreateUserAsync("owner-password");
@@ -182,8 +195,9 @@ public sealed class PendingLinkTests(IdentityFactory site) : IClassFixture<Ident
         return (await MatIdentitySignIn.CompleteSignInAsync(http, person), http);
     }
 
-    private static MatIdentityPerson Person(string email, string? role = null)
-        => new("sub-" + email, email.ToUpperInvariant(), "Someone", "someone", role, "id-token-" + email, new ClaimsPrincipal()) { SessionId = "sid-" + email };
+    /// <summary>A person of MatIdentity whose address MatIdentity confirmed (MatPlatform 2.6.0 links an existing account by its address only then).</summary>
+    private static MatIdentityPerson Person(string email, string? role = null, bool verified = true)
+        => new("sub-" + email, email.ToUpperInvariant(), "Someone", "someone", role, "id-token-" + email, new ClaimsPrincipal()) { SessionId = "sid-" + email, EmailVerified = verified };
 
     /// <summary>A local account with a password and an address nobody else has.</summary>
     private async Task<(User User, string Email)> CreateUserAsync(string password)

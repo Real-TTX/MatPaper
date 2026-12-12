@@ -64,6 +64,7 @@
                         <mp-icon-button icon="share-2" label='@L["Share document"]' data-doc-share="" data-doc-token="@Model.Token" data-doc-title="@Model.Input.Title" />
                     }
                     <mp-icon-button icon="download" label='@L["Download"]' href="@($"/Documents/{Model.Token}/download")" />
+                    <mp-icon-button icon="mail" label='@L["Send by mail"]' href="@($"/Documents/Mail?t={Model.Token}")" />
                     <mp-icon-button icon="external" label='@L["Open in tab"]' href="@($"/Documents/{Model.Token}/view")" target="_blank" rel="noopener" data-viewer-token="@Model.Token" data-viewer-title="@Model.Input.Title" />
                 </div>
             </div>

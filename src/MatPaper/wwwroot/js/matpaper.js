@@ -331,6 +331,14 @@
 
     window.MatPaper = { icon: icon, text: text };
 
+    // ---- A page that waits for something elsewhere (the code of MatCloud waiting for its confirmation) looks again after a few seconds, unless a field has the focus.
+    function wireReloadAfter() {
+        var el = doc.querySelector("[data-reload-after]");
+        if (!el) { return; }
+        var seconds = parseInt(el.getAttribute("data-reload-after"), 10) || 3;
+        setTimeout(function () { if (!doc.activeElement || doc.activeElement === doc.body) { location.reload(); } }, seconds * 1000);
+    }
+
     function init() {
         cleanHandlerFromAddress();
         wireBusyForms();
@@ -343,6 +351,7 @@
         wireArchiveNumbers();
         wireAppearancePreview();
         wireSuggestions();
+        wireReloadAfter();
         registerServiceWorker();
     }
 

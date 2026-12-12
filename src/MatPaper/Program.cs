@@ -108,6 +108,19 @@ var platformSettings = builder.AddMatPlatform<PaperPlatform>(o => PaperPlatform.
     options.ConnectionsAccess = http => Task.FromResult(http.User.IsInRole(ExternalSignInService.AdminRole));
 });
 
+// MatCloud (MatDesign docs/CLOUD.md section 4, MatPlatform's MatCloudConnection): MatPaper connects to one account (System › App connections) and then sends
+// documents by mail through it (when MatSMTP is not bound) and keeps its backups there (a backup task with "MatCloud" as its target).
+builder.Services.AddMatCloudConnection(o =>
+{
+    o.App = "matpaper";
+    o.AppName = "MatPaper";
+    o.AppVersion = AppInfo.Version;
+    o.DataDirectory = dataDir;
+    o.PublicUrl = publicUrl;
+});
+builder.Services.AddSingleton(MatSmtpSettings.From(builder.Configuration));
+builder.Services.AddScoped<PaperMailService>();
+
 // The API of MatPaper (/api/v1, docs/API.md) and its MCP server (/mcp, docs/MCP.md): personal keys (Account → API) that act as their user.
 builder.Services.AddPaperApi();
 builder.Services.AddMcpServer(o => o.ServerInstructions = "MatPaper is a document archive (invoices, letters, contracts). Search with search_documents, "

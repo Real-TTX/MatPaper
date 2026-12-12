@@ -35,6 +35,7 @@ public class IndexModel : PageModel
     private readonly AppConfig _config;
     private readonly DocumentActions _actions;
     private readonly IStringLocalizer<SharedResource> _l;
+    private readonly LearnedSuggestions _learned;
 
     public IndexModel(
         AppDbContext db,
@@ -43,7 +44,8 @@ public class IndexModel : PageModel
         DocumentProcessingQueue queue,
         AppConfig config,
         DocumentActions actions,
-        IStringLocalizer<SharedResource> l)
+        IStringLocalizer<SharedResource> l,
+        LearnedSuggestions learned)
     {
         _db = db;
         _currentUser = currentUser;
@@ -52,6 +54,7 @@ public class IndexModel : PageModel
         _config = config;
         _actions = actions;
         _l = l;
+        _learned = learned;
     }
 
     /// <summary>The archive number feature is switched on (System, Archive numbers).</summary>
@@ -651,7 +654,8 @@ public class IndexModel : PageModel
     /// <summary>
     /// A document without a correspondent whose text names one that already exists (the same name, legal form and
     /// punctuation aside) gets that correspondent right away - it is not a "suggestion" anymore. This also catches
-    /// documents that were analysed before the correspondent existed.
+    /// documents that were analysed before the correspondent existed. A document whose text names none gets the correspondent
+    /// of the documents it resembles that the user took over before (<see cref="LearnedSuggestions"/>), when one clearly wins.
     /// </summary>
     private async Task TakeOverExactCorrespondentsAsync(CancellationToken ct)
     {
@@ -668,10 +672,12 @@ public class IndexModel : PageModel
 
         var texts = await _db.Documents.AsNoTracking()
             .Where(d => missing.Contains(d.Id) && d.OcrText != null && d.OcrText != "")
-            .Select(d => new { d.Id, d.OcrText })
+            .Select(d => new { d.Id, d.OcrText, d.OwnerId, d.SellerVatId, d.SellerIban, d.DocumentTypeId })
             .ToListAsync(ct);
 
         var assigned = new Dictionary<long, long>();
+        var types = new Dictionary<long, long>();
+        LearnedIndex? learned = null;
         foreach (var text in texts)
         {
             foreach (var name in CorrespondentSuggester.Suggest(text.OcrText, 4))
@@ -679,10 +685,23 @@ public class IndexModel : PageModel
                 var hit = known.FirstOrDefault(k => CorrespondentSuggester.SameName(k.Name, name));
                 if (hit.Id != 0) { assigned[text.Id] = hit.Id; break; }
             }
+
+            if (assigned.ContainsKey(text.Id)) { continue; }
+
+            // No name in the text: what the user gave documents like this one before (also those analysed before the learning knew them).
+            learned ??= await _learned.IndexAsync(_db, ct);
+            var match = LearnedSuggestions.Match(learned, text.Id, text.OwnerId, DocumentFingerprint.From(text.OcrText, text.SellerVatId, text.SellerIban));
+            if (match is not null && known.Any(k => k.Id == match.CorrespondentId))
+            {
+                assigned[text.Id] = match.CorrespondentId;
+                if (text.DocumentTypeId is null && match.DocumentTypeId is long typeId) { types[text.Id] = typeId; }
+            }
         }
 
         if (assigned.Count == 0) { return; }
 
+        var liveTypes = types.Count == 0 ? new HashSet<long>()
+            : (await _db.DocumentTypes.AsNoTracking().Where(t => t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct)).ToHashSet();
         var now = DateTime.UtcNow;
         foreach (var (documentId, correspondentId) in assigned)
         {
@@ -691,9 +710,17 @@ public class IndexModel : PageModel
                 .ExecuteUpdateAsync(u => u
                     .SetProperty(d => d.CorrespondentId, correspondentId)
                     .SetProperty(d => d.UpdateDate, now), ct);
+            if (types.TryGetValue(documentId, out var typeId) && liveTypes.Contains(typeId))
+            {
+                await _db.Documents
+                    .Where(d => d.Id == documentId && d.DocumentTypeId == null)
+                    .ExecuteUpdateAsync(u => u.SetProperty(d => d.DocumentTypeId, typeId), ct);
+            }
         }
 
-        Rows = Rows.Select(r => assigned.TryGetValue(r.Id, out var id) ? r with { CorrespondentId = id } : r).ToList();
+        Rows = Rows.Select(r => assigned.TryGetValue(r.Id, out var id)
+            ? r with { CorrespondentId = id, DocumentTypeId = r.DocumentTypeId ?? (types.TryGetValue(r.Id, out var t) && liveTypes.Contains(t) ? t : null) }
+            : r).ToList();
     }
 
     private async Task LoadOptionsAsync(CancellationToken ct)

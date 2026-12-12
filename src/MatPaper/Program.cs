@@ -72,6 +72,7 @@ builder.Services.AddScoped<DocumentAlignService>();
 builder.Services.AddScoped<StorageScanService>();
 builder.Services.AddSingleton<InvoiceDataExtractor>();
 builder.Services.AddSingleton<InvoicePdfRenderer>();
+builder.Services.AddSingleton<LearnedSuggestions>();
 builder.Services.AddScoped<DocumentAnalysisService>();
 builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();

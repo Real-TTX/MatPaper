@@ -22,6 +22,9 @@ public static class CorrespondentSuggester
         "gmail", "googlemail", "outlook", "hotmail", "web", "gmx", "yahoo", "icloud", "t-online", "freenet", "live", "me", "aol", "proton", "protonmail"
     };
 
+    /// <summary>One of the big mail providers (gmail, gmx, web …): a mail address there tells nothing about the sender.</summary>
+    public static bool IsMailProvider(string host) => MailProviders.Contains(host);
+
     public static IReadOnlyList<string> Suggest(string? text, int max = 4)
     {
         var result = new List<string>();

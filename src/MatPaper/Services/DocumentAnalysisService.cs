@@ -38,17 +38,20 @@ public sealed class DocumentAnalysisService
     private readonly AppDbContext _db;
     private readonly DocumentStorageService _storage;
     private readonly InvoiceDataExtractor _invoices;
+    private readonly LearnedSuggestions _learned;
     private readonly ILogger<DocumentAnalysisService> _logger;
 
     public DocumentAnalysisService(
         AppDbContext db,
         DocumentStorageService storage,
         InvoiceDataExtractor invoices,
+        LearnedSuggestions learned,
         ILogger<DocumentAnalysisService> logger)
     {
         _db = db;
         _storage = storage;
         _invoices = invoices;
+        _learned = learned;
         _logger = logger;
     }
 
@@ -59,6 +62,20 @@ public sealed class DocumentAnalysisService
         var matchText = ((document.Title ?? string.Empty) + "\n" + (document.OcrText ?? string.Empty)).Trim();
 
         bool changedType = false, changedCorr = false, changedDate = false, changedInvoiceNo = false;
+
+        // What the documents the user took over before say about this one (asked once, only when needed).
+        LearnedMatch? learned = null;
+        var askedLearned = false;
+        async Task<LearnedMatch?> LearnedAsync()
+        {
+            if (!askedLearned)
+            {
+                askedLearned = true;
+                learned = await _learned.MatchAsync(_db, document, ct);
+            }
+
+            return learned;
+        }
 
         if (invoice is not null)
         {
@@ -84,7 +101,7 @@ public sealed class DocumentAnalysisService
             // 3) Correspondent => match (or create) from the seller name.
             if (!string.IsNullOrWhiteSpace(invoice.SellerName) && CanSet(document.CorrespondentId, options))
             {
-                changedCorr = await AssignCorrespondentFromSellerAsync(document, invoice.SellerName!, options, actingUserId, ct);
+                changedCorr = await AssignCorrespondentFromSellerAsync(document, invoice.SellerName!, options, actingUserId, LearnedAsync, ct);
             }
 
             // 4) Invoice number.
@@ -103,7 +120,42 @@ public sealed class DocumentAnalysisService
         {
             // Fallback: match correspondents by pattern OR by their name appearing in the
             // document text, then keyword-match the type, then a date heuristic.
+            var learnedType = false;
+            var correspondentDecided = false;
             if (CanSet(document.CorrespondentId, options))
+            {
+                // 1) The user's own rules (alternative names, keywords, regex) come first.
+                var before = document.CorrespondentId;
+                correspondentDecided = await MatchPatternAsync(document, matchText, ct);
+                changedCorr = correspondentDecided && before != document.CorrespondentId;
+
+                // 2) Then what the user did with documents like this one: the same letterhead, IBAN or customer number
+                //    as the documents they gave a correspondent before.
+                if (!correspondentDecided && await LearnedAsync() is { } match
+                    && await _db.Correspondents.AnyAsync(c => c.Id == match.CorrespondentId && c.UpdateState != UpdateState.Deleted, ct))
+                {
+                    correspondentDecided = true;
+                    changedCorr = document.CorrespondentId != match.CorrespondentId;
+                    document.CorrespondentId = match.CorrespondentId;
+                    _logger.LogInformation(
+                        "Document {Id}: correspondent {Correspondent} learned from document {Twin} (similarity {Similarity}, identifiers {Keys})",
+                        document.Id, match.CorrespondentId, match.SimilarDocumentId, match.Similarity, match.SharedKeys);
+                }
+            }
+
+            // A near twin of an earlier document of the same correspondent has its type as well.
+            if (CanSet(document.DocumentTypeId, options) && document.CorrespondentId is not null
+                && await LearnedAsync() is { DocumentTypeId: long typeId } twin
+                && twin.CorrespondentId == document.CorrespondentId
+                && await _db.DocumentTypes.AnyAsync(t => t.Id == typeId && t.UpdateState != UpdateState.Deleted, ct))
+            {
+                changedType = document.DocumentTypeId != typeId;
+                document.DocumentTypeId = typeId;
+                learnedType = true;
+            }
+
+            // 3) Otherwise the old rules: contact details or the name of a correspondent in the text.
+            if (CanSet(document.CorrespondentId, options) && !correspondentDecided)
             {
                 changedCorr = await MatchInTextAsync<Correspondent>(matchText,
                     () => _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted),
@@ -112,7 +164,7 @@ public sealed class DocumentAnalysisService
                     extraTerms: c => new[] { c.Email, c.Phone });
             }
 
-            if (CanSet(document.DocumentTypeId, options))
+            if (!learnedType && CanSet(document.DocumentTypeId, options))
             {
                 changedType = await MatchTypeAsync(document, ct);
             }
@@ -245,7 +297,7 @@ public sealed class DocumentAnalysisService
     }
 
     private async Task<bool> AssignCorrespondentFromSellerAsync(
-        Document document, string sellerName, AnalysisOptions options, long? actingUserId, CancellationToken ct)
+        Document document, string sellerName, AnalysisOptions options, long? actingUserId, Func<Task<LearnedMatch?>> learned, CancellationToken ct)
     {
         var seller = sellerName.Trim();
         var sellerLower = seller.ToLowerInvariant();
@@ -258,6 +310,13 @@ public sealed class DocumentAnalysisService
         var match = candidates.FirstOrDefault(c => c.Name.Equals(seller, StringComparison.OrdinalIgnoreCase))
             ?? candidates.FirstOrDefault(c => sellerLower.Contains(c.Name.ToLowerInvariant()) || c.Name.ToLowerInvariant().Contains(sellerLower))
             ?? candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.MatchPattern) && MatchesPattern(seller, c.MatchPattern!));
+
+        // The seller's name is not in the list, but the user gave earlier invoices with this VAT id, IBAN or letterhead a
+        // correspondent (often under another name): that one, not a new one.
+        if (match is null && await learned() is { } hit)
+        {
+            match = candidates.FirstOrDefault(c => c.Id == hit.CorrespondentId);
+        }
 
         if (match is not null)
         {
@@ -359,6 +418,29 @@ public sealed class DocumentAnalysisService
             count++;
         }
         return count;
+    }
+
+    /// <summary>The first correspondent whose own rule (alternative names, keywords, regex) fits the text.</summary>
+    private async Task<bool> MatchPatternAsync(Document document, string matchText, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(matchText))
+        {
+            return false;
+        }
+
+        var rules = await _db.Correspondents.AsNoTracking()
+            .Where(c => c.UpdateState != UpdateState.Deleted && c.MatchPattern != null && c.MatchPattern != "")
+            .OrderBy(c => c.Id)
+            .Select(c => new { c.Id, c.MatchPattern })
+            .ToListAsync(ct);
+        var hit = rules.FirstOrDefault(r => MatchesPattern(matchText, r.MatchPattern!));
+        if (hit is null)
+        {
+            return false;
+        }
+
+        document.CorrespondentId = hit.Id;
+        return true;
     }
 
     private async Task<bool> MatchInTextAsync<T>(

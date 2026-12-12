@@ -116,6 +116,12 @@ public sealed partial class DocumentApiService
             }
         }
 
+        // no name in the text: the correspondent of the documents like it the user took over before
+        if (existing is null && await _learned.MatchAsync(_db, document, ct) is { } learned)
+        {
+            existing = known.FirstOrDefault(k => k.Id == learned.CorrespondentId);
+        }
+
         long? number = null;
         var extension = Path.GetExtension(document.OriginalFileName);
         if (_config.ArchiveNumbersEnabled && BarcodeReader.Supports(extension)

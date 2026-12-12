@@ -84,12 +84,14 @@ public sealed partial class DocumentApiService
     private readonly MatPlatformSettings _platform;
     private readonly IHttpContextAccessor _http;
     private readonly IStringLocalizer<SharedResource> _l;
+    private readonly LearnedSuggestions _learned;
 
     public DocumentApiService(
         AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing, DocumentStorageService storage, DocumentActions actions,
         DocumentProcessingQueue queue, ShareLinkService shareLinks, ArchiveNumberService numbers, DocumentIngestService ingest, MatPlatformSettings platform,
-        IHttpContextAccessor http, IStringLocalizer<SharedResource> l)
+        IHttpContextAccessor http, IStringLocalizer<SharedResource> l, LearnedSuggestions learned)
     {
+        _learned = learned;
         _db = db;
         _storage = storage;
         _user = user;

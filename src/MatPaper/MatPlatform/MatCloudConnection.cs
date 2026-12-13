@@ -470,11 +470,13 @@ public sealed class MatCloudConnection : IDisposable
         switch (answer?.State)
         {
             case "Approved" when answer.Login is { } login:
-                if (Interlocked.CompareExchange(ref _pending, null, pending) != pending)
+                if (_pending != pending)
                 {
                     return true;
                 }
 
+                // The new token is kept BEFORE the sign-in stops being pending: until then every caller waits for it instead of using the old token, which MatCloud
+                // has just replaced (same device name, platform and app), and whose 401 must not throw away the new one.
                 await SaveAsync(new StoredConnection
                 {
                     Server = pending.Server,
@@ -485,6 +487,7 @@ public sealed class MatCloudConnection : IDisposable
                     DeviceName = login.Account?.DeviceName ?? _options.ResolveDeviceName(),
                     Since = _clock.GetUtcNow(),
                 }, ct);
+                Interlocked.CompareExchange(ref _pending, null, pending);
                 _lastMessage = null;
                 pending.Cancel();
                 return true;
@@ -526,7 +529,7 @@ public sealed class MatCloudConnection : IDisposable
         var token = Unprotect(stored.Token);
         if (string.IsNullOrEmpty(token))
         {
-            await LoseAsync("Der Schlüssel der Verbindung lässt sich nicht mehr lesen. Bitte neu verbinden.", ct);
+            await LoseAsync(null, "Der Schlüssel der Verbindung lässt sich nicht mehr lesen. Bitte neu verbinden.", ct);
             throw new MatCloudException("Der Schlüssel der Verbindung lässt sich nicht mehr lesen. Bitte neu verbinden.");
         }
 
@@ -552,7 +555,7 @@ public sealed class MatCloudConnection : IDisposable
         {
             if (response.StatusCode == HttpStatusCode.Unauthorized && token is not null)
             {
-                await LoseAsync("Die Verbindung wurde in MatCloud beendet (das Gerät wurde entfernt). Bitte neu verbinden.", ct);
+                await LoseAsync(token, "Die Verbindung wurde in MatCloud beendet (das Gerät wurde entfernt). Bitte neu verbinden.", ct);
             }
 
             await ThrowIfFailedAsync(response, limit.Token);
@@ -640,8 +643,14 @@ public sealed class MatCloudConnection : IDisposable
         }
     }
 
-    private Task LoseAsync(string reason, CancellationToken ct) => ChangeAsync(s =>
+    /// <summary>Forgets the token after MatCloud refused <paramref name="refused"/> – only while it is still the kept one (a newer sign-in may have replaced it meanwhile).</summary>
+    private Task LoseAsync(string? refused, string reason, CancellationToken ct) => ChangeAsync(s =>
     {
+        if (refused is not null && (s.Token is null || Unprotect(s.Token) != refused))
+        {
+            return;
+        }
+
         s.Token = null;
         s.LostReason = reason;
     }, ct);
@@ -663,7 +672,7 @@ public sealed class MatCloudConnection : IDisposable
         {
             if (!_loaded)
             {
-                _stored = File.Exists(_path) ? JsonSerializer.Deserialize<StoredConnection>(await File.ReadAllTextAsync(_path, ct), FileJson) : null;
+                _stored = await ReadFileAsync(ct);
                 _loaded = true;
             }
 
@@ -675,16 +684,35 @@ public sealed class MatCloudConnection : IDisposable
         }
     }
 
+    /// <summary>Changes the kept connection under the lock (read, change and write in one step, so a sign-in saved meanwhile is never written over).</summary>
     private async Task ChangeAsync(Action<StoredConnection> change, CancellationToken ct)
     {
-        var stored = await LoadAsync(ct);
-        if (stored is null)
+        if (_path is null)
         {
             return;
         }
 
-        change(stored);
-        await SaveAsync(stored, ct);
+        await _lock.WaitAsync(ct);
+        try
+        {
+            if (!_loaded)
+            {
+                _stored = await ReadFileAsync(ct);
+                _loaded = true;
+            }
+
+            if (_stored is null)
+            {
+                return;
+            }
+
+            change(_stored);
+            await WriteFileAsync(_stored, ct);
+        }
+        finally
+        {
+            _lock.Release();
+        }
     }
 
     private async Task SaveAsync(StoredConnection? connection, CancellationToken ct)
@@ -697,18 +725,7 @@ public sealed class MatCloudConnection : IDisposable
         await _lock.WaitAsync(ct);
         try
         {
-            if (connection is null)
-            {
-                File.Delete(_path);
-            }
-            else
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                var temp = _path + ".tmp";
-                await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(connection, FileJson), ct);
-                File.Move(temp, _path, overwrite: true);
-            }
-
+            await WriteFileAsync(connection, ct);
             _stored = connection;
             _loaded = true;
         }
@@ -716,6 +733,23 @@ public sealed class MatCloudConnection : IDisposable
         {
             _lock.Release();
         }
+    }
+
+    private async Task<StoredConnection?> ReadFileAsync(CancellationToken ct)
+        => File.Exists(_path) ? JsonSerializer.Deserialize<StoredConnection>(await File.ReadAllTextAsync(_path!, ct), FileJson) : null;
+
+    private async Task WriteFileAsync(StoredConnection? connection, CancellationToken ct)
+    {
+        if (connection is null)
+        {
+            File.Delete(_path!);
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var temp = _path + ".tmp";
+        await File.WriteAllTextAsync(temp, JsonSerializer.Serialize(connection, FileJson), ct);
+        File.Move(temp, _path!, overwrite: true);
     }
 
     private sealed class StoredConnection

@@ -279,6 +279,9 @@ public static class PaperApi
 
         // the inbox, the bin, the upload, the public links, the blocklist, the archive numbers and the names (PaperApiDocuments.cs)
         api.MapDocumentApi();
+
+        // documents by mail through MatPaper (PaperApiMail.cs)
+        api.MapMailApi();
     }
 
     /// <summary>The JSON body of a request; a missing or broken one is a 400 in the form of the API.</summary>

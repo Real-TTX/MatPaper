@@ -108,7 +108,7 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
     {
         var s = await SeedAsync();
         var me = await JsonAsync(await Client(s.AliceRead).GetAsync("/api/v1/me"));
-        Assert.Equal(["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view"],
+        Assert.Equal(["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"],
             me.GetProperty("features").EnumerateArray().Select(f => f.GetString()).ToList());
         Assert.False(me.GetProperty("canWrite").GetBoolean());
     }

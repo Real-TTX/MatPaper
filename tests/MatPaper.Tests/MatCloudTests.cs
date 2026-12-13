@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Tests.Support;
@@ -142,6 +143,74 @@ public sealed class MatCloudTests(MatCloudFactory site) : IClassFixture<MatCloud
         });
         Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
         Assert.Single(site.Cloud.Mails);
+    }
+
+    [DbFact]
+    public async Task A_client_sends_a_document_through_MatPaper_with_the_api()
+    {
+        await ConnectAsync();
+        var admin = await AdminAsync();
+        var page = await (await admin.GetAsync(Page)).Content.ReadAsStringAsync();
+        await admin.PostAsync(Page + "?handler=Mail", new Dictionary<string, string>
+        {
+            ["Mail.TaxAdvisorEmail"] = "kanzlei@steuer.test", ["Mail.SenderName"] = "Familie Muster", ["__RequestVerificationToken"] = Browser.Antiforgery(page),
+        });
+
+        var document = await StagedDocumentAsync("Spendenquittung");
+        string writeKey, readKey;
+        using (var scope = site.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var owner = db.Users.Single(u => u.Username == PaperFactory.AdminUser);
+            string Key(bool write)
+            {
+                var (key, prefix, hash) = MatPaper.Api.ApiKeyAuthentication.NewKey();
+                db.ApiKeys.Add(new ApiKey { UserId = owner.Id, Name = "mail", KeyPrefix = prefix, KeyHash = hash, CanWrite = write, CreateDate = DateTime.UtcNow, UpdateDate = DateTime.UtcNow });
+                return key;
+            }
+
+            writeKey = Key(true);
+            readKey = Key(false);
+            await db.SaveChangesAsync();
+        }
+
+        HttpClient Client(string key)
+        {
+            var client = site.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
+            return client;
+        }
+
+        var api = Client(writeKey);
+        var status = System.Text.Json.Nodes.JsonNode.Parse(await api.GetStringAsync("/api/v1/mail"))!;
+        Assert.True((bool)status["available"]!);
+        Assert.Equal("matcloud", (string?)status["via"]);
+        Assert.Equal("kanzlei@steuer.test", (string?)status["taxAdvisor"]);
+
+        site.Cloud.Mails.Clear();
+        var sent = await api.PostAsJsonAsync($"/api/v1/documents/{document.Id}/mail", new { subject = "Spende 2026", text = "Guten Tag" });
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        var answer = System.Text.Json.Nodes.JsonNode.Parse(await sent.Content.ReadAsStringAsync())!;
+        Assert.Equal("kanzlei@steuer.test", (string?)answer["to"]![0]);
+        Assert.Equal("matcloud", (string?)answer["via"]);
+        var mail = Assert.Single(site.Cloud.Mails);
+        Assert.Equal("Spende 2026", (string?)mail["subject"]);
+        Assert.Equal("Spendenquittung.pdf", (string?)mail["attachments"]![0]!["fileName"]);
+
+        // to another address; a wrong one, a key that may only read and an unknown document send nothing
+        Assert.Equal(HttpStatusCode.OK, (await api.PostAsJsonAsync($"/api/v1/documents/{document.Id}/mail", new { to = "anna@example.test" })).StatusCode);
+        Assert.Equal("anna@example.test", (string?)site.Cloud.Mails[^1]["to"]![0]);
+        Assert.Equal(HttpStatusCode.BadRequest, (await api.PostAsJsonAsync($"/api/v1/documents/{document.Id}/mail", new { to = "keine-adresse" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Client(readKey).PostAsJsonAsync($"/api/v1/documents/{document.Id}/mail", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await api.PostAsJsonAsync("/api/v1/documents/987654/mail", new { })).StatusCode);
+        Assert.Equal(2, site.Cloud.Mails.Count);
+
+        // without MatCloud: 503 and "none"
+        await Cloud.DisconnectAsync();
+        Assert.Equal("none", (string?)System.Text.Json.Nodes.JsonNode.Parse(await api.GetStringAsync("/api/v1/mail"))!["via"]);
+        var refused = await api.PostAsJsonAsync($"/api/v1/documents/{document.Id}/mail", new { });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        Assert.Contains("\"mail\"", await refused.Content.ReadAsStringAsync());
     }
 
     [DbFact]

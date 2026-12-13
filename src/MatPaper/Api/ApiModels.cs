@@ -183,7 +183,7 @@ public sealed record MeAnswer(
 {
     /// <summary>What every MatPaper of this version can do through the API.</summary>
     public static readonly IReadOnlyList<string> AllFeatures =
-        ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view"];
+        ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"];
 }
 
 /// <summary>

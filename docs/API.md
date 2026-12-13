@@ -24,7 +24,7 @@ Authorization: Bearer mp_…
 
 ```json
 { "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "isAdmin": false, "canWrite": false, "keyName": "MatBill",
-  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view"],
+  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"],
   "archiveNumbers": { "enabled": true, "format": "ASN 00000", "prefix": "ASN", "digits": 5 } }
 ```
 
@@ -39,6 +39,7 @@ it asks; a client switches a function on only when its flag is there:
 | `delete` | `DELETE /documents/{id}` |
 | `thumbnail` | `GET /documents/{id}/thumbnail` |
 | `web-view` | `view=web` of the lists (what the browser shows) and `GET /documents/removed` |
+| `mail` | `GET /mail` and `POST /documents/{id}/mail`: a document by mail through MatPaper (section "Mail" below) |
 | `inbox` | review `ignored` (and back), `storageLocation` and `filingMode` on confirming, `GET /storage-locations`, `POST /documents/{id}/analyze`, `POST /documents/{id}/process`, `GET /documents/{id}/suggestions`, the new fields of a document (`processing`, `storageLocation`, `owner`, `isCommon`, `canEdit`, `isOwner`) |
 | `block` | `DELETE /documents/{id}?block=true`, `GET /blocklist`, `DELETE /blocklist/{id}` |
 | `trash` | `review=deleted` (the bin) and `POST /documents/{id}/restore` |
@@ -502,6 +503,31 @@ owner's: its owner or an administrator (`403` for everybody else who sees the do
 ```
 
 `409` (field `archiveNumbers`) while archive numbers are off. A number is set with `PATCH … {"archiveSerialNumber": 118}`.
+
+## Mail (`features`: `mail`)
+
+A client (ThixPaper) sends a document through MatPaper, as "Per Mail senden" of the document page does: through MatSMTP when a broker bound it, else
+through the MatCloud connected under System › App connections, with MatPaper's sender name, replies to the person the key belongs to, the file
+attached as it was added.
+
+`GET /mail`:
+
+```json
+{ "available": true, "via": "matcloud", "taxAdvisor": "kanzlei@steuer.de" }
+```
+
+`via` is `matsmtp`, `matcloud` or `none`; `taxAdvisor` the address of System › App connections › Mails of MatPaper (`null` when there is none).
+
+`POST /documents/{id}/mail` (a key that may write; a document the person sees):
+
+```json
+{ "to": "kanzlei@steuer.de", "cc": null, "subject": "Lohnsteuerbescheinigung", "text": "Guten Tag, …" }
+```
+
+Every field may be left out: without `to` the mail goes to the tax advisor; without `subject` it is the title, without `text` MatPaper writes the
+text of the page. Several addresses are separated by commas or semicolons. The answer: `{"to": [...], "cc": [...], "via": "matcloud"}`. Refusals:
+`422` (field `to`) without an address, `400` (`to`, `cc`) a wrong address, `503` (field `mail`) when MatPaper sends no mail, `502` (field `mail`)
+when MatSMTP or MatCloud did not take it (their message), `404` (field `file`) when the file is missing in its storage location.
 
 ## Keeping a copy in step (a sync recipe)
 

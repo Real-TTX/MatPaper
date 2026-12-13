@@ -731,6 +731,43 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
     }
 
     [DbFact]
+    public async Task Runs_of_backups_older_than_seven_days_leave_the_task_history()
+    {
+        await SeedAsync();
+        using var scope = site.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = DateTime.UtcNow;
+        var backup = new ExportTask { Name = "Sicherung Alt", Type = ExportTaskType.Backup, SettingsJson = "{}", CreateDate = now, UpdateDate = now };
+        var export = new ExportTask { Name = "Kopie Alt", Type = ExportTaskType.Export, SettingsJson = "{}", CreateDate = now, UpdateDate = now };
+        db.ExportTasks.AddRange(backup, export);
+        await db.SaveChangesAsync();
+
+        TaskRun Run(TaskRunKind kind, long taskId, double daysAgo, TaskRunState state = TaskRunState.Success) => new()
+        {
+            Kind = kind, TaskId = taskId, StartedAt = now.AddDays(-daysAgo), FinishedAt = state == TaskRunState.Running ? null : now.AddDays(-daysAgo).AddSeconds(5),
+            State = state, CreateDate = now, UpdateDate = now,
+        };
+
+        var oldBackup = Run(TaskRunKind.Export, backup.Id, 8);
+        var oldFailedBackup = Run(TaskRunKind.Export, backup.Id, 30, TaskRunState.Failed);
+        var stillRunning = Run(TaskRunKind.Export, backup.Id, 9, TaskRunState.Running);
+        var recentBackup = Run(TaskRunKind.Export, backup.Id, 6);
+        var oldExport = Run(TaskRunKind.Export, export.Id, 8);
+        var oldImport = Run(TaskRunKind.Import, backup.Id, 8);
+        db.TaskRuns.AddRange(oldBackup, oldFailedBackup, stillRunning, recentBackup, oldExport, oldImport);
+        await db.SaveChangesAsync();
+
+        Assert.Equal(7, TaskSchedulerService.DefaultBackupHistoryDays);
+        Assert.Equal(2, await TaskSchedulerService.PruneBackupRunsAsync(db, now, TaskSchedulerService.DefaultBackupHistoryDays, CancellationToken.None));
+
+        var left = await db.TaskRuns.AsNoTracking()
+            .Where(r => r.Id == oldBackup.Id || r.Id == oldFailedBackup.Id || r.Id == stillRunning.Id || r.Id == recentBackup.Id || r.Id == oldExport.Id || r.Id == oldImport.Id)
+            .Select(r => r.Id).ToListAsync();
+        Assert.Equal(new[] { stillRunning.Id, recentBackup.Id, oldExport.Id, oldImport.Id }.Order(), left.Order());
+        Assert.Equal(0, await TaskSchedulerService.PruneBackupRunsAsync(db, now, 7, CancellationToken.None));
+    }
+
+    [DbFact]
     public async Task The_task_history_filters_searches_pages_and_shows_the_log()
     {
         var s = await SeedAsync();

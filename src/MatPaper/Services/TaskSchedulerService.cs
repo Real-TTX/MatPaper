@@ -513,6 +513,7 @@ public class TaskSchedulerService : BackgroundService
             return;
         }
 
+        var nextPrune = DateTime.MinValue;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -530,6 +531,29 @@ public class TaskSchedulerService : BackgroundService
 
             try
             {
+                if (DateTime.UtcNow >= nextPrune)
+                {
+                    nextPrune = DateTime.UtcNow + PruneInterval;
+                    using var scope = _scopeFactory.CreateScope();
+                    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                    var pruned = await PruneBackupRunsAsync(db, DateTime.UtcNow, BackupHistoryDays(), ct);
+                    if (pruned > 0)
+                    {
+                        _logger.LogInformation("Deleted {Count} run(s) of backups older than {Days} days from the task history.", pruned, BackupHistoryDays());
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not delete old runs of backups from the task history.");
+            }
+
+            try
+            {
                 await Task.Delay(SchedulerInterval, ct);
             }
             catch (OperationCanceledException)
@@ -537,6 +561,31 @@ public class TaskSchedulerService : BackgroundService
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// How many days the runs of backup tasks stay in the task history: <c>MATPAPER_BACKUP_HISTORY_DAYS</c>, 7 unless set (at least 1).
+    /// Runs of other tasks stay.
+    /// </summary>
+    public static int BackupHistoryDays()
+        => int.TryParse(Environment.GetEnvironmentVariable(BackupHistoryDaysVariable), out var days) && days > 0 ? days : DefaultBackupHistoryDays;
+
+    public const string BackupHistoryDaysVariable = "MATPAPER_BACKUP_HISTORY_DAYS";
+    public const int DefaultBackupHistoryDays = 7;
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Deletes the finished runs of backup tasks (export tasks of type <see cref="ExportTaskType.Backup"/>) that started more than
+    /// <paramref name="days"/> days before <paramref name="now"/>; a run still going stays. Returns how many went.
+    /// </summary>
+    public static async Task<int> PruneBackupRunsAsync(AppDbContext db, DateTime now, int days, CancellationToken ct)
+    {
+        var oldest = now.AddDays(-Math.Max(1, days));
+        var backups = db.ExportTasks.IgnoreQueryFilters().Where(t => t.Type == ExportTaskType.Backup).Select(t => t.Id);
+        return await db.TaskRuns
+            .Where(r => r.Kind == TaskRunKind.Export && backups.Contains(r.TaskId)
+                && r.State != TaskRunState.Running && r.StartedAt < oldest)
+            .ExecuteDeleteAsync(ct);
     }
 
     private async Task EvaluateSchedulesAsync(CancellationToken ct)

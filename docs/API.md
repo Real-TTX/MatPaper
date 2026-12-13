@@ -910,6 +910,8 @@ GET  /api/v1/tasks/exports/7/runs?limit=8   → the runs, as for an import rule
 
 ### The task history
 
+Runs of backup tasks that started more than 7 days ago are deleted (`MATPAPER_BACKUP_HISTORY_DAYS` sets other days); runs of other tasks stay.
+
 ```http
 GET /api/v1/tasks/runs?kind=import&state=failed&q=Postfach&sort=started_desc&page=1&pageSize=50
 ```

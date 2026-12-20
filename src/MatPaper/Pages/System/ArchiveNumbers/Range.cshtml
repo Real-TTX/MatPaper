@@ -1,0 +1,41 @@
+@page "/System/ArchiveNumbers/Range"
+@model MatPaper.Pages.System.ArchiveNumbers.RangeModel
+@{
+    ViewData["Breadcrumb"] = Model.IsEdit ? L["System / Archive numbers / Edit"].Value : L["System / Archive numbers / New"].Value;
+    ViewData["Heading"] = Model.IsEdit ? L["Edit number range"].Value : L["New number range"].Value;
+    ViewData["Width"] = "narrow";
+}
+
+<form method="post" class="mat-form" novalidate>
+    <input type="hidden" asp-for="Prefix" />
+    <partial name="_ValidationSummary" />
+
+    <div class="mat-card">
+        <div class="mat-card__body">
+            <div class="mat-form__grid">
+                <mp-field asp-for="Input.Name" label='@L["Name"]' placeholder='@L["e.g. Invoices"]' full="true" />
+                <mp-field asp-for="Input.Prefix" label='@L["Letters before the number"]' autocomplete="off" mono="true" maxlength="8"
+                          help='@(Model.Documents > 0
+                              ? L["A label says RE00017 with the letters RE. New letters go into the {0} document(s) of this range; the labels on their papers keep the old ones and are not recognised anymore.", Model.Documents]
+                              : L["A label says RE00017 with the letters RE."])' />
+                <mp-field asp-for="Input.Digits" kind="number" label='@L["Digits of the number"]' inputmode="numeric" min="1" max="12" step="1"
+                          help='@L["The number is filled up with zeros: 5 digits give 00017."]' />
+                @if (!Model.IsDefault)
+                {
+                    <mp-field asp-for="Input.IsDefault" kind="switch" label='@L["Default range"]' full="true"
+                              help='@L["Chosen when a document gets a number, and meant when nobody says otherwise (older apps)."]' />
+                }
+            </div>
+        </div>
+    </div>
+
+    <mp-button-row>
+        <mp-button variant="primary" icon="save">@L["Save"]</mp-button>
+        <mp-button variant="secondary" href="/System/ArchiveNumbers" icon="back">@L["Back"]</mp-button>
+        @if (Model.IsEdit)
+        {
+            <mp-button-spacer />
+            <mp-button variant="danger" icon="trash" handler="Delete" formnovalidate="" confirm='@L["Delete this number range? Labels that were printed for it are not recognised anymore."]' confirm-ok='@L["Delete"]'>@L["Delete"]</mp-button>
+        }
+    </mp-button-row>
+</form>

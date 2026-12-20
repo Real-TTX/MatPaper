@@ -36,7 +36,7 @@
     }
     @if (m.AsnEnabled && row.ArchiveSerialNumber is long asn)
     {
-        <span class="mat-pill mat-pill--plain mat-mono" data-tip='@L["Archive number"]'>@m.AsnText(asn)</span>
+        <span class="mat-pill mat-pill--plain mat-mono" data-tip='@L["Archive number"]'>@m.AsnText(row.ArchiveNumberPrefix, asn)</span>
     }
     @if (m.IsAdmin && m.AllOwners && row.OwnerName != null)
     {

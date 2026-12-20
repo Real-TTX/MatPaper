@@ -18,7 +18,7 @@ namespace MatPaper.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "pg_trgm");
@@ -316,6 +316,10 @@ namespace MatPaper.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("ArchiveNumberPrefix")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
                     b.Property<long?>("ArchiveSerialNumber")
                         .HasColumnType("bigint");
 
@@ -447,10 +451,6 @@ namespace MatPaper.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ArchiveSerialNumber")
-                        .IsUnique()
-                        .HasFilter("\"ArchiveSerialNumber\" IS NOT NULL AND \"UpdateState\" <> 0");
-
                     b.HasIndex("ContentHash");
 
                     b.HasIndex("CorrespondentId");
@@ -469,6 +469,10 @@ namespace MatPaper.Migrations
 
                     b.HasIndex("Token")
                         .IsUnique();
+
+                    b.HasIndex("ArchiveNumberPrefix", "ArchiveSerialNumber")
+                        .IsUnique()
+                        .HasFilter("\"ArchiveSerialNumber\" IS NOT NULL AND \"UpdateState\" <> 0");
 
                     b.HasIndex("StorageLocationId", "RelativePath");
 

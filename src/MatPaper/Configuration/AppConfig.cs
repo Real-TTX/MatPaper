@@ -78,6 +78,29 @@ public class OAuthConfig
     public string? PublicBaseUrl { get; set; }
 }
 
+/// <summary>A number range of the paper originals as app.json keeps it: <see cref="ArchiveNumberRange"/> and how far its labels were printed.</summary>
+public class ArchiveNumberRangeConfig
+{
+    /// <summary>The letters in front of the number on a label. They are what a document remembers of its range.</summary>
+    public string Prefix { get; set; } = ArchiveNumberRange.DefaultPrefix;
+
+    /// <summary>What the range is for (Invoices); may be empty.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    public int Digits { get; set; } = ArchiveNumberRange.DefaultDigits;
+
+    /// <summary>
+    /// The highest number that was printed on labels. The next sheet starts behind it, even when the
+    /// labels are not on a document yet (they sit on paper, waiting to be scanned).
+    /// </summary>
+    public long LastPrinted { get; set; }
+
+    public ArchiveNumberRange ToRange() => new(
+        string.IsNullOrWhiteSpace(Prefix) ? ArchiveNumberRange.DefaultPrefix : Prefix.Trim(),
+        (Name ?? string.Empty).Trim(),
+        Math.Clamp(Digits, 1, ArchiveNumberRange.MaxDigits));
+}
+
 /// <summary>
 /// Archive numbers and barcodes: what a sticker says, and whether incoming scans are searched for codes.
 /// See <see cref="BarcodeOptions"/> for what the values mean.
@@ -90,23 +113,48 @@ public class BarcodeConfig
     /// numbers); while it is off nothing of it shows in the app and no file is searched for codes.
     /// </summary>
     public bool Enabled { get; set; }
-    public string AsnPrefix { get; set; } = "ASN";
-    public int AsnDigits { get; set; } = 5;
+
+    /// <summary>The number ranges of the paper originals; the first one is the default.</summary>
+    public List<ArchiveNumberRangeConfig> Ranges { get; set; } = [new()];
+
     public bool SplitAtSeparators { get; set; } = true;
     public string SeparatorText { get; set; } = "PATCHT";
     public bool HighResolution { get; set; }
 
-    /// <summary>
-    /// The highest number that was printed on labels. The next sheet starts behind it, even when the
-    /// labels are not on a document yet (they sit on paper, waiting to be scanned).
-    /// </summary>
-    public long LastPrintedAsn { get; set; }
+    // The one range an app.json had before there were several (until December 2026): read once, see TakeOverSingleRange, and never written again.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AsnPrefix { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? AsnDigits { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? LastPrintedAsn { get; set; }
+
+    /// <summary>An app.json of an older MatPaper: its letters, digits and last printed number become the first (and only) range.</summary>
+    public void TakeOverSingleRange()
+    {
+        if (AsnPrefix is null && AsnDigits is null && LastPrintedAsn is null)
+        {
+            return;
+        }
+
+        Ranges =
+        [
+            new ArchiveNumberRangeConfig
+            {
+                Prefix = string.IsNullOrWhiteSpace(AsnPrefix) ? ArchiveNumberRange.DefaultPrefix : AsnPrefix.Trim(),
+                Digits = AsnDigits ?? ArchiveNumberRange.DefaultDigits,
+                LastPrinted = LastPrintedAsn ?? 0
+            }
+        ];
+        (AsnPrefix, AsnDigits, LastPrintedAsn) = (null, null, null);
+    }
 
     public BarcodeOptions ToOptions() => new()
     {
         Enabled = Enabled,
-        AsnPrefix = string.IsNullOrWhiteSpace(AsnPrefix) ? "ASN" : AsnPrefix.Trim(),
-        AsnDigits = Math.Clamp(AsnDigits, 1, 12),
+        Ranges = Ranges is { Count: > 0 } ranges ? ranges.Select(r => r.ToRange()).ToList() : [new ArchiveNumberRange(ArchiveNumberRange.DefaultPrefix)],
         SplitAtSeparators = SplitAtSeparators,
         SeparatorText = string.IsNullOrWhiteSpace(SeparatorText) ? "PATCHT" : SeparatorText.Trim(),
         HighResolution = HighResolution
@@ -204,6 +252,7 @@ public static class AppConfigLoader
 
         var existing = File.ReadAllText(configPath);
         var config = JsonSerializer.Deserialize<AppConfig>(existing) ?? new AppConfig();
+        config.Barcodes?.TakeOverSingleRange();
 
         // Write the file back so sections added by a newer version show up with their
         // defaults and can be edited instead of staying invisible.

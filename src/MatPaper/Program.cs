@@ -236,6 +236,7 @@ for (var attempt = 1; attempt <= maxAttempts; attempt++)
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         app.Logger.LogInformation("Applying database migrations (attempt {Attempt}/{MaxAttempts}).", attempt, maxAttempts);
         db.Database.Migrate();
+        scope.ServiceProvider.GetRequiredService<ArchiveNumberService>().AdoptAsync(CancellationToken.None).GetAwaiter().GetResult();
         app.Logger.LogInformation("Database migrations applied successfully.");
 
         // A headless install (MATPAPER_ADMIN_PASSWORD): the first administrator is seeded, so there is no setup page.

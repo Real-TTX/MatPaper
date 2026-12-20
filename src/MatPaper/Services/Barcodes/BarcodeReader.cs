@@ -11,7 +11,7 @@ namespace MatPaper.Services.Barcodes;
 public sealed record PageCodes(int Page, IReadOnlyList<string> Codes);
 
 /// <summary>One document in a scanned file: its pages (1-based, in order) and the archive number on its first sheet.</summary>
-public sealed record ScanPart(IReadOnlyList<int> Pages, long? ArchiveNumber);
+public sealed record ScanPart(IReadOnlyList<int> Pages, ArchiveNumber? ArchiveNumber);
 
 /// <summary>The codes found in a file, page by page.</summary>
 public sealed class BarcodeScan
@@ -37,7 +37,7 @@ public sealed class BarcodeScan
         => Pages.Any(p => p.Page == page && p.Codes.Any(_options.IsSeparator));
 
     /// <summary>The first number found on the given pages (1-based), in the order of the pages.</summary>
-    public long? AsnOn(IEnumerable<int> pages)
+    public ArchiveNumber? AsnOn(IEnumerable<int> pages)
     {
         foreach (var page in pages)
         {
@@ -49,7 +49,7 @@ public sealed class BarcodeScan
 
             foreach (var code in found.Codes)
             {
-                if (_options.ParseAsn(code) is long number)
+                if (_options.ParseAsn(code) is { } number)
                 {
                     return number;
                 }

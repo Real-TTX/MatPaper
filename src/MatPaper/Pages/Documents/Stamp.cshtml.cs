@@ -49,7 +49,7 @@ public class StampModel : PageModel
     /// <summary>Only a form post gets here (it may give a number); a plain visit finds nothing.</summary>
     public IActionResult OnGet(Guid token) => NotFound();
 
-    public async Task<IActionResult> OnPostAsync(Guid token, string? corner, string? kind, bool assign, CancellationToken ct)
+    public async Task<IActionResult> OnPostAsync(Guid token, string? corner, string? kind, bool assign, string? range, CancellationToken ct)
     {
         if (!_config.ArchiveNumbersEnabled)
         {
@@ -73,7 +73,7 @@ public class StampModel : PageModel
             return Back();
         }
 
-        var number = document.ArchiveSerialNumber;
+        var number = document.GetArchiveNumber();
         if (number is null)
         {
             if (!assign)
@@ -87,7 +87,7 @@ public class StampModel : PageModel
                 return Forbid();
             }
 
-            number = await GiveNextNumberAsync(document, ct);
+            number = await GiveNextNumberAsync(document, range, ct);
             if (number is null)
             {
                 this.Notify(_l["No free archive number could be given. Please try again."].Value, NoticeKind.Danger);
@@ -131,19 +131,19 @@ public class StampModel : PageModel
 
         // shown in the browser's own viewer (it has the print button); the name is what "save" proposes
         var disposition = new ContentDispositionHeaderValue("inline");
-        disposition.SetHttpFileName(StampName(document.Title, options.AsnReadable(number.Value)));
+        disposition.SetHttpFileName(StampName(document.Title, options.AsnReadable(number.Value.Prefix, number.Value.Number)));
         Response.Headers.ContentDisposition = disposition.ToString();
         Response.Headers.CacheControl = "no-store";
         return File(stamped, "application/pdf");
     }
 
-    /// <summary>Gives the document the next free number (a few tries: somebody else may take it first). Null when that did not work.</summary>
-    private async Task<long?> GiveNextNumberAsync(Document document, CancellationToken ct)
+    /// <summary>Gives the document the next free number of a range (a few tries: somebody else may take it first). Null when that did not work.</summary>
+    private async Task<ArchiveNumber?> GiveNextNumberAsync(Document document, string? range, CancellationToken ct)
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            var next = await _numbers.NextFreeAsync(ct);
-            document.ArchiveSerialNumber = next;
+            var next = await _numbers.NextFreeAsync(range, ct);
+            document.SetArchiveNumber(next);
             document.UpdateState = UpdateState.Updated;
             document.UpdateDate = DateTime.UtcNow;
             document.UpdateUserId = _currentUser.UserId;
@@ -159,7 +159,7 @@ public class StampModel : PageModel
             }
         }
 
-        document.ArchiveSerialNumber = null;
+        document.SetArchiveNumber(null);
         return null;
     }
 

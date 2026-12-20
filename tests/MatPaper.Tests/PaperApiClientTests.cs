@@ -7,6 +7,7 @@ using MatPaper.Api;
 using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Barcodes;
 using MatPaper.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -411,7 +412,7 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
     {
         var s = await SeedAsync();
         var alice = Client(s.AliceWrite);
-        var numbered = await DocAsync(s.Alice, "Mit Nummer im Papierkorb", d => d.ArchiveSerialNumber = 4711);
+        var numbered = await DocAsync(s.Alice, "Mit Nummer im Papierkorb", d => d.SetArchiveNumber(new ArchiveNumber("ASN", 4711)));
         var stagedGone = await DocAsync(s.Alice, "Hochgeladen und gelöscht", d => { d.IsStaged = true; d.ReviewState = ReviewState.Pending; });
         var bobsShared = await DocAsync(s.Bob, "Bobs Papierkorb");
         await ShareAsync(bobsShared, s.Alice, canEdit: true);
@@ -427,7 +428,7 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
         Assert.DoesNotContain(numbered, await IdsAsync(alice, "/api/v1/documents?pageSize=500"));
 
         // meanwhile its number went to another document
-        await DocAsync(s.Alice, "Hat die Nummer jetzt", d => d.ArchiveSerialNumber = 4711);
+        await DocAsync(s.Alice, "Hat die Nummer jetzt", d => d.SetArchiveNumber(new ArchiveNumber("ASN", 4711)));
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Client(s.AliceRead).PostAsync($"/api/v1/documents/{numbered}/restore", null)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Client(s.BobWrite).PostAsync($"/api/v1/documents/{numbered}/restore", null)).StatusCode);
@@ -665,10 +666,10 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
         // switched on (System → Archive numbers): the next number behind the highest one ever given
         var config = site.Services.GetRequiredService<AppConfig>();
         var before = config.Barcodes;
-        config.Barcodes = new BarcodeConfig { Enabled = true, AsnPrefix = "ASN", AsnDigits = 5 };
+        config.Barcodes = new BarcodeConfig { Enabled = true, Ranges = [new(), new() { Prefix = "RE", Name = "Rechnungen", Digits = 4 }] };
         try
         {
-            await DocAsync(s.Alice, "Höchste Nummer", d => d.ArchiveSerialNumber = 90000);
+            await DocAsync(s.Alice, "Höchste Nummer", d => d.SetArchiveNumber(new ArchiveNumber("ASN", 90000)));
             var numbers = (await OkAsync(await Client(s.AliceRead).GetAsync("/api/v1/me"))).GetProperty("archiveNumbers");
             Assert.True(numbers.GetProperty("enabled").GetBoolean());
             Assert.Equal("ASN 00000", numbers.GetProperty("format").GetString());

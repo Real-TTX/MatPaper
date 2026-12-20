@@ -2,8 +2,10 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
+using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Barcodes;
 using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Documents;
@@ -19,6 +21,7 @@ public class UploadModel : PageModel
     private readonly DocumentIngestService _ingest;
     private readonly ImageToPdfService _imageToPdf;
     private readonly CurrentUser _currentUser;
+    private readonly AppConfig _config;
     private readonly IStringLocalizer<SharedResource> _l;
 
     public UploadModel(
@@ -26,12 +29,14 @@ public class UploadModel : PageModel
         DocumentIngestService ingest,
         ImageToPdfService imageToPdf,
         CurrentUser currentUser,
+        AppConfig config,
         IStringLocalizer<SharedResource> l)
     {
         _db = db;
         _ingest = ingest;
         _imageToPdf = imageToPdf;
         _currentUser = currentUser;
+        _config = config;
         _l = l;
     }
 
@@ -172,9 +177,11 @@ public class UploadModel : PageModel
     /// <summary>One line about the archive numbers of the new documents: which they got, and which of the papers had one that is taken.</summary>
     private string? NumberNote(IngestBatch batch)
     {
-        var given = batch.Items.Select(i => i.Result).Where(r => r.Status == IngestStatus.Created && r.ArchiveSerialNumber != null)
-            .Select(r => r.ArchiveSerialNumber!.Value).ToList();
-        var refused = batch.Items.Select(i => i.Result).Where(r => r.RefusedNumber != null).Select(r => r.RefusedNumber!.Value).ToList();
+        var numbers = _config.ResolveBarcodeOptions();
+        var results = batch.Items.Select(i => i.Result).ToList();
+        var given = results.Where(r => r.Status == IngestStatus.Created).Select(r => r.ArchiveNumber).OfType<ArchiveNumber>()
+            .Select(n => numbers.AsnShort(n.Prefix, n.Number)).ToList();
+        var refused = results.Select(r => r.RefusedNumber).OfType<ArchiveNumber>().Select(n => numbers.AsnShort(n.Prefix, n.Number)).ToList();
 
         var lines = new List<string>();
         if (given.Count == 1)

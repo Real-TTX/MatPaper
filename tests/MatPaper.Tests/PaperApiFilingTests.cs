@@ -50,7 +50,7 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
                 var d = new Document
                 {
                     Token = Guid.NewGuid(), Title = title, OwnerId = owner, RelativePath = title + ".pdf", OriginalFileName = title + ".pdf",
-                    ReviewState = review, ArchiveSerialNumber = asn, ThumbnailPath = thumbnail, CreateDate = now, UpdateDate = now,
+                    ReviewState = review, ArchiveSerialNumber = asn, ArchiveNumberPrefix = asn is null ? null : "ASN", ThumbnailPath = thumbnail, CreateDate = now, UpdateDate = now,
                     UpdateState = UpdateState.Created, OcrState = OcrState.Done, OcrText = "Text",
                 };
                 db.Documents.Add(d);
@@ -108,7 +108,7 @@ public sealed class PaperApiFilingTests(PaperFactory site) : IClassFixture<Paper
     {
         var s = await SeedAsync();
         var me = await JsonAsync(await Client(s.AliceRead).GetAsync("/api/v1/me"));
-        Assert.Equal(["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"],
+        Assert.Equal(["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail", "number-ranges"],
             me.GetProperty("features").EnumerateArray().Select(f => f.GetString()).ToList());
         Assert.False(me.GetProperty("canWrite").GetBoolean());
     }

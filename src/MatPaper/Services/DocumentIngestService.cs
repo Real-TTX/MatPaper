@@ -24,11 +24,11 @@ public enum IngestStatus
 /// </summary>
 public sealed class IngestResult
 {
-    private IngestResult(IngestStatus status, long documentId, long? archiveNumber = null, long? refusedNumber = null)
+    private IngestResult(IngestStatus status, long documentId, ArchiveNumber? archiveNumber = null, ArchiveNumber? refusedNumber = null)
     {
         Status = status;
         DocumentId = documentId;
-        ArchiveSerialNumber = archiveNumber;
+        ArchiveNumber = archiveNumber;
         RefusedNumber = refusedNumber;
     }
 
@@ -37,15 +37,15 @@ public sealed class IngestResult
     public long DocumentId { get; }
 
     /// <summary>The archive number the new document got (read from a sticker on the paper, or sent along).</summary>
-    public long? ArchiveSerialNumber { get; }
+    public ArchiveNumber? ArchiveNumber { get; }
 
     /// <summary>
     /// A number was on the paper but another document has it: the new document was filed without a number
     /// (a number is the number of one document).
     /// </summary>
-    public long? RefusedNumber { get; }
+    public ArchiveNumber? RefusedNumber { get; }
 
-    public static IngestResult Created(long documentId, long? archiveNumber = null, long? refusedNumber = null)
+    public static IngestResult Created(long documentId, ArchiveNumber? archiveNumber = null, ArchiveNumber? refusedNumber = null)
         => new(IngestStatus.Created, documentId, archiveNumber, refusedNumber);
 
     public static IngestResult Duplicate(long existingDocumentId) => new(IngestStatus.Duplicate, existingDocumentId);
@@ -73,7 +73,7 @@ public sealed class DocumentIngestService(
     ILogger<DocumentIngestService> logger)
 {
     /// <summary>
-    /// Ingests one file as one document. <paramref name="archiveSerialNumber"/> is the number on the paper original
+    /// Ingests one file as one document. <paramref name="archiveNumber"/> is the number on the paper original
     /// (read from a sticker by <see cref="IngestFileAsync"/>); a number that another document has is not given twice -
     /// the document is filed without it and the result says so. <paramref name="knownContentHash"/> stands in for the
     /// hash of the content when the file is a part cut out of a bigger one (see <see cref="IngestFileAsync"/>).
@@ -93,7 +93,7 @@ public sealed class DocumentIngestService(
         DocumentOrigin origin = DocumentOrigin.Upload,
         long? importTaskId = null,
         DocumentSidecar? sidecar = null,
-        long? archiveSerialNumber = null,
+        ArchiveNumber? archiveNumber = null,
         string? knownContentHash = null)
     {
         ArgumentNullException.ThrowIfNull(content);
@@ -175,13 +175,11 @@ public sealed class DocumentIngestService(
 
         // The number on the paper is the number of one document: when another one has it, this one is filed
         // without (and the result tells, so the person can look into it).
-        long? assignedNumber = null;
-        long? refusedNumber = null;
-        if (archiveSerialNumber is long wantedNumber and > 0)
+        ArchiveNumber? assignedNumber = null;
+        ArchiveNumber? refusedNumber = null;
+        if (archiveNumber is { Number: > 0 } wantedNumber)
         {
-            if (await db.Documents.AsNoTracking()
-                    .AnyAsync(d => d.ArchiveSerialNumber == wantedNumber && d.UpdateState != UpdateState.Deleted, ct)
-                    .ConfigureAwait(false))
+            if (await db.Documents.AsNoTracking().Holding(wantedNumber).AnyAsync(ct).ConfigureAwait(false))
             {
                 refusedNumber = wantedNumber;
             }
@@ -289,7 +287,8 @@ public sealed class DocumentIngestService(
             OriginalFileName = safeFileName,
             FileSize = fileSize,
             ContentHash = contentHash,
-            ArchiveSerialNumber = assignedNumber,
+            ArchiveSerialNumber = assignedNumber?.Number,
+            ArchiveNumberPrefix = assignedNumber?.Prefix,
             IsEInvoice = invoiceXml is not null,
             HasEInvoiceXml = invoiceXml is not null,
             OwnerId = actingUserId,
@@ -358,14 +357,14 @@ public sealed class DocumentIngestService(
         catch (DbUpdateException ex) when (document.ArchiveSerialNumber is not null && IsNumberTaken(ex))
         {
             // somebody else got the number between the check above and now: the document goes in without it
-            refusedNumber = document.ArchiveSerialNumber;
-            document.ArchiveSerialNumber = null;
+            refusedNumber = document.GetArchiveNumber();
+            document.SetArchiveNumber(null);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
 
         queue.Enqueue(document.Id);
 
-        return IngestResult.Created(document.Id, document.ArchiveSerialNumber, refusedNumber);
+        return IngestResult.Created(document.Id, document.GetArchiveNumber(), refusedNumber);
     }
 
     /// <summary>True when a save failed because of the unique index on the archive number.</summary>
@@ -572,14 +571,14 @@ public sealed class DocumentIngestService(
     }
 
     private async Task<IngestResult> IngestPartAsync(
-        byte[] bytes, string name, Target target, long? archiveNumber, string? contentHash, CancellationToken ct)
+        byte[] bytes, string name, Target target, ArchiveNumber? archiveNumber, string? contentHash, CancellationToken ct)
     {
         // exposed, so that the ingest can use the bytes without copying them
         await using var stream = new MemoryStream(bytes, 0, bytes.Length, writable: false, publiclyVisible: true);
         return await IngestAsync(
             stream, name, target.StorageLocationId, target.CorrespondentId, target.DocumentTypeId, target.ProjectId, target.TagIds,
             target.ActingUserId, ct, target.ReviewState, target.IsCommon, target.Origin, target.ImportTaskId,
-            sidecar: null, archiveSerialNumber: archiveNumber, knownContentHash: contentHash).ConfigureAwait(false);
+            sidecar: null, archiveNumber: archiveNumber, knownContentHash: contentHash).ConfigureAwait(false);
     }
 
     /// <summary>"3-5" or "7": the pages of a run as a person writes them.</summary>

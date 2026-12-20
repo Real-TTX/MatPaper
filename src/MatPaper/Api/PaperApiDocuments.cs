@@ -82,8 +82,9 @@ public static class PaperApiDocuments
             .Produces(StatusCodes.Status204NoContent)
             .WithSummary("Take an entry off the blocklist (administrators).");
 
-        api.MapGet("/archive-numbers/next", async (DocumentApiService documents, CancellationToken ct) => await documents.NextArchiveNumberAsync(ct))
-            .WithSummary("The next free archive number (409 while archive numbers are off).");
+        api.MapGet("/archive-numbers/next", async (DocumentApiService documents, CancellationToken ct, string? prefix = null) =>
+                await documents.NextArchiveNumberAsync(prefix, ct))
+            .WithSummary("The next free archive number of a number range (prefix: its letters; without: the default range); 409 while archive numbers are off.");
 
         MapNames(api);
     }

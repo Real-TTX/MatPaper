@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using MatPaper.Configuration;
 using MatPaper.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
@@ -19,14 +20,16 @@ public sealed class DocumentExporter
 
     private readonly AppDbContext _db;
     private readonly DocumentStorageService _storage;
+    private readonly AppConfig _config;
     private readonly Fmt _fmt;
     private readonly IStringLocalizer<SharedResource> _l;
     private readonly ILogger<DocumentExporter> _logger;
 
-    public DocumentExporter(AppDbContext db, DocumentStorageService storage, Fmt fmt, IStringLocalizer<SharedResource> l, ILogger<DocumentExporter> logger)
+    public DocumentExporter(AppDbContext db, DocumentStorageService storage, AppConfig config, Fmt fmt, IStringLocalizer<SharedResource> l, ILogger<DocumentExporter> logger)
     {
         _db = db;
         _storage = storage;
+        _config = config;
         _fmt = fmt;
         _l = l;
         _logger = logger;
@@ -51,6 +54,7 @@ public sealed class DocumentExporter
         bool IsEInvoice,
         bool HasEInvoiceXml,
         long? ArchiveSerialNumber,
+        string? ArchiveNumberPrefix,
         string OriginalFileName,
         string RelativePath,
         bool IsStaged,
@@ -76,6 +80,7 @@ public sealed class DocumentExporter
                 d.IsEInvoice,
                 d.HasEInvoiceXml,
                 d.ArchiveSerialNumber,
+                d.ArchiveNumberPrefix,
                 d.OriginalFileName,
                 d.RelativePath,
                 d.IsStaged,
@@ -228,6 +233,7 @@ public sealed class DocumentExporter
         var german = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "de";
         var culture = CultureInfo.GetCultureInfo(german ? "de-DE" : "en-US");
         var separator = german ? ';' : ',';
+        var numbers = _config.ResolveBarcodeOptions();
 
         string Day(DateTime? utc) => utc is null ? string.Empty : _fmt.ToLocal(utc.Value).ToString(german ? "dd.MM.yyyy" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
         string Amount(decimal? value) => value is decimal v ? v.ToString("0.00", culture) : string.Empty;
@@ -265,7 +271,7 @@ public sealed class DocumentExporter
                 Day(row.DueDate),
                 string.Join(", ", row.Tags),
                 row.IsEInvoice ? _l["Yes"].Value : string.Empty,
-                row.ArchiveSerialNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                row.ArchiveSerialNumber is long number ? numbers.AsnShort(row.ArchiveNumberPrefix, number) : string.Empty,
             };
             if (fileNames is not null)
             {

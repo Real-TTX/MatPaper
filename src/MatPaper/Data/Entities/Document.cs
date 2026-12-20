@@ -1,3 +1,4 @@
+using MatPaper.Services.Barcodes;
 using NpgsqlTypes;
 
 namespace MatPaper.Data;
@@ -47,9 +48,24 @@ public class Document : BaseEntity
 
     /// <summary>
     /// The number of the paper original (archive serial number, ASN): a sticker with this number is on the
-    /// sheet in the folder, and the document is found there by it. Unique among the documents that are not deleted.
+    /// sheet in the folder, and the document is found there by it. Unique in its number range among the documents that are
+    /// not deleted. Set together with <see cref="ArchiveNumberPrefix"/>: <see cref="SetArchiveNumber"/>.
     /// </summary>
     public long? ArchiveSerialNumber { get; set; }
+
+    /// <summary>The letters of the number range <see cref="ArchiveSerialNumber"/> counts in (RE: the sticker says RE00017); null without a number.</summary>
+    public string? ArchiveNumberPrefix { get; set; }
+
+    /// <summary>Gives the document a number with its range, or takes it away (null).</summary>
+    public void SetArchiveNumber(ArchiveNumber? number)
+    {
+        ArchiveSerialNumber = number?.Number;
+        ArchiveNumberPrefix = number?.Prefix;
+    }
+
+    /// <summary>The number with its range, or null when the document has none.</summary>
+    public ArchiveNumber? GetArchiveNumber()
+        => ArchiveSerialNumber is long number ? new ArchiveNumber(ArchiveNumberPrefix ?? string.Empty, number) : null;
 
     /// <summary>The user who owns this document. Null = ownerless (visible to admins only).</summary>
     public long? OwnerId { get; set; }

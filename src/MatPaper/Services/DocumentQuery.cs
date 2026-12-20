@@ -34,6 +34,9 @@ public sealed record DocumentFilter
 
     /// <summary>Archive number: all | with | without.</summary>
     public string Asn { get; init; } = "all";
+
+    /// <summary>Only numbers of this number range (its letters); empty or letters no range has: all of them.</summary>
+    public string? AsnRange { get; init; }
     public long? AsnFrom { get; init; }
     public long? AsnTo { get; init; }
 
@@ -118,10 +121,11 @@ public static class DocumentQuery
         {
             var term = filter.Search.Trim();
 
-            // a number (ASN 00017, asn17, or just 17) is looked up as an archive number as well as in the text
-            var asn = !barcodes.Enabled ? null : barcodes.ParseAsn(term) ?? (long.TryParse(term, out var plain) && plain > 0 ? plain : (long?)null);
-            query = asn is long wanted
-                ? query.Where(d => d.ArchiveSerialNumber == wanted
+            // a number (RE 00017, re17: in its number range; just 17: in every one) is looked up as an archive number as well as in the text
+            var asn = barcodes.Enabled ? barcodes.ParseAsnLoosely(term) : null;
+            var (prefix, number) = (asn?.Prefix, asn?.Number);
+            query = number is not null
+                ? query.Where(d => (d.ArchiveSerialNumber == number && (prefix == null || d.ArchiveNumberPrefix == prefix))
                     || (d.SearchVector != null && d.SearchVector.Matches(EF.Functions.WebSearchToTsQuery("german", term))))
                 : query.Where(d =>
                     d.SearchVector != null &&
@@ -136,6 +140,11 @@ public static class DocumentQuery
                 "without" => query.Where(d => d.ArchiveSerialNumber == null),
                 _ => query,
             };
+
+            if (barcodes.FindRange(filter.AsnRange) is { } range)
+            {
+                query = query.Where(d => d.ArchiveSerialNumber != null && d.ArchiveNumberPrefix == range.Prefix);
+            }
 
             if (filter.AsnFrom is long from)
             {
@@ -230,9 +239,9 @@ public static class DocumentQuery
             "title" => query.OrderBy(d => d.Title).ThenBy(d => d.Id),
             "amount" => query.OrderBy(d => d.GrossAmount == null).ThenBy(d => d.GrossAmount).ThenBy(d => d.Id),
             "amount_desc" => query.OrderBy(d => d.GrossAmount == null).ThenByDescending(d => d.GrossAmount).ThenByDescending(d => d.Id),
-            // the papers in the order of their numbers; documents without one at the end
-            "asn" when barcodes.Enabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenBy(d => d.ArchiveSerialNumber).ThenBy(d => d.Id),
-            "asn_desc" when barcodes.Enabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenByDescending(d => d.ArchiveSerialNumber).ThenByDescending(d => d.Id),
+            // the papers as they lie in the folders: range by range, in the order of their numbers; documents without one at the end
+            "asn" when barcodes.Enabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenBy(d => d.ArchiveNumberPrefix).ThenBy(d => d.ArchiveSerialNumber).ThenBy(d => d.Id),
+            "asn_desc" when barcodes.Enabled => query.OrderBy(d => d.ArchiveSerialNumber == null).ThenBy(d => d.ArchiveNumberPrefix).ThenByDescending(d => d.ArchiveSerialNumber).ThenByDescending(d => d.Id),
             _ => query.OrderByDescending(d => d.CreateDate).ThenByDescending(d => d.Id),
         };
 

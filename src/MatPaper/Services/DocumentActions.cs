@@ -1,4 +1,5 @@
 using MatPaper.Data;
+using MatPaper.Services.Barcodes;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
@@ -16,7 +17,7 @@ public enum IgnoreOutcome
 }
 
 /// <summary>What became of <see cref="DocumentActions.RestoreAsync"/>; <see cref="NumberLost"/> is the archive number another document holds now.</summary>
-public sealed record RestoreResult(bool Restored, long? NumberLost)
+public sealed record RestoreResult(bool Restored, ArchiveNumber? NumberLost)
 {
     /// <summary>A staged document whose file went with it cannot come back.</summary>
     public static readonly RestoreResult FileGone = new(false, null);
@@ -34,7 +35,8 @@ public sealed class DocumentActions(
     DocumentStorageService storage,
     DocumentFilingService filing,
     DocumentProcessingQueue queue,
-    DocumentAnalysisService analysis)
+    DocumentAnalysisService analysis,
+    ArchiveNumberService numbers)
 {
     /// <summary>
     /// The inbox's "Confirm": files the document (out of the staging area into <paramref name="storageLocationId"/>, else its target or the default; a found
@@ -155,12 +157,14 @@ public sealed class DocumentActions(
             return RestoreResult.FileGone;
         }
 
-        long? numberLost = null;
-        if (document.ArchiveSerialNumber is long held
-            && await db.Documents.AsNoTracking().AnyAsync(d => d.ArchiveSerialNumber == held && d.UpdateState != UpdateState.Deleted && d.Id != document.Id, ct))
+        ArchiveNumber? numberLost = null;
+        if (document.ArchiveSerialNumber is long held)
         {
-            numberLost = held;
-            document.ArchiveSerialNumber = null;
+            // its number range may have been deleted while it lay in the bin
+            var number = new ArchiveNumber(numbers.EnsureRange(document.ArchiveNumberPrefix), held);
+            var taken = await db.Documents.AsNoTracking().Holding(number).AnyAsync(d => d.Id != document.Id, ct);
+            numberLost = taken ? number : null;
+            document.SetArchiveNumber(taken ? null : number);
         }
 
         Touch(document);

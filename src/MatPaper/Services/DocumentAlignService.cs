@@ -1,5 +1,6 @@
 using System.Text;
 using MatPaper.Data;
+using MatPaper.Services.Barcodes;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
@@ -66,7 +67,7 @@ public sealed class DocumentAlignService
             .Select(d => new
             {
                 d.Id, d.Token, d.Title, d.OriginalFileName, d.RelativePath, d.DocumentDate, d.FileModifiedUtc, d.CreateDate,
-                d.CorrespondentId, d.DocumentTypeId, d.Origin, d.ArchiveSerialNumber
+                d.CorrespondentId, d.DocumentTypeId, d.Origin, d.ArchiveSerialNumber, d.ArchiveNumberPrefix
             })
             .ToListAsync(ct);
 
@@ -82,7 +83,7 @@ public sealed class DocumentAlignService
                 location, d.Title, d.DocumentDate ?? d.FileModifiedUtc ?? d.CreateDate,
                 d.CorrespondentId is long cid && correspondents.TryGetValue(cid, out var cn) ? cn : null,
                 d.DocumentTypeId is long tid && types.TryGetValue(tid, out var tn) ? tn : null,
-                d.OriginalFileName, d.Token, d.ArchiveSerialNumber);
+                d.OriginalFileName, d.Token, d.ArchiveSerialNumber is long number ? new ArchiveNumber(d.ArchiveNumberPrefix ?? string.Empty, number) : null);
 
             if (string.Equals(desired, d.RelativePath, StringComparison.Ordinal))
             {

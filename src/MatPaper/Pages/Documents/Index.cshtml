@@ -58,6 +58,17 @@
                 <option value="without">@L["Without a number"]</option>
             </mp-toolbar-select>
 
+            @if (Model.AsnRanges.Count > 1)
+            {
+                <mp-toolbar-select name="AsnRange" label='@L["Number range"]' value="@(Model.AsnRange ?? string.Empty)">
+                    <option value="">@L["All"]</option>
+                    @foreach (var range in Model.AsnRanges)
+                    {
+                        <option value="@range.Prefix">@range.Label</option>
+                    }
+                </mp-toolbar-select>
+            }
+
             <mp-field asp-for="AsnFrom" kind="number" label='@L["Archive number from"]' min="1" step="1" inputmode="numeric" />
             <mp-field asp-for="AsnTo" kind="number" label='@L["Archive number to"]' min="1" step="1" inputmode="numeric" />
         }

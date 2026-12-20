@@ -71,6 +71,12 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)]
     public string Asn { get; set; } = "all";
 
+    /// <summary>Only the numbers of this number range (its letters); empty: all of them. Offered as soon as there are several ranges.</summary>
+    [BindProperty(SupportsGet = true)]
+    public string? AsnRange { get; set; }
+
+    public IReadOnlyList<ArchiveNumberRange> AsnRanges => _barcodes.Ranges;
+
     /// <summary>Only the documents whose archive number lies in this range (a binder holds the numbers 100 to 199).</summary>
     [BindProperty(SupportsGet = true)]
     public long? AsnFrom { get; set; }
@@ -110,7 +116,7 @@ public class IndexModel : PageModel
 
     /// <summary>The archive number of a document as it is written on its label (ASN 00017), or null when it has none (or the feature is off).</summary>
     public string? AsnText(Document document)
-        => AsnEnabled && document.ArchiveSerialNumber is long number ? _barcodes.AsnReadable(number) : null;
+        => AsnEnabled && document.ArchiveSerialNumber is long number ? _barcodes.AsnReadable(document.ArchiveNumberPrefix, number) : null;
 
     /// <summary>Whether the signed-in user may publish a link to the document (its owner, or an administrator).</summary>
     public bool CanShare(Document document) => DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, _currentUser.IsAdmin);
@@ -139,6 +145,7 @@ public class IndexModel : PageModel
         Scope = Scope,
         Review = Review,
         Asn = Asn,
+        AsnRange = AsnRange,
         AsnFrom = AsnFrom,
         AsnTo = AsnTo,
         Amount = Amount,
@@ -169,7 +176,7 @@ public class IndexModel : PageModel
         }
 
         this.Notify(_l["\"{0}\" restored.", document.Title].Value
-            + (restored.NumberLost is long lost ? " " + _l["Its archive number {0} belongs to another document now: it is back without a number.", lost].Value : string.Empty));
+            + (restored.NumberLost is { } lost ? " " + _l["Its archive number {0} belongs to another document now: it is back without a number.", _barcodes.AsnShort(lost.Prefix, lost.Number)].Value : string.Empty));
         return RedirectToPage(new { Review });
     }
 
@@ -289,6 +296,11 @@ public class IndexModel : PageModel
         if (AsnEnabled && Asn is "with" or "without")
         {
             chips.Add(new FilterChip($"{_l["Archive number"]}: {(Asn == "with" ? _l["With a number"].Value : _l["Without a number"].Value)}", FilterUrl.Without(req, "Asn")));
+        }
+
+        if (AsnEnabled && _barcodes.FindRange(AsnRange) is { } range)
+        {
+            chips.Add(new FilterChip($"{_l["Number range"]}: {range.Label}", FilterUrl.Without(req, "AsnRange")));
         }
 
         if (AsnEnabled && AsnFrom is long fromNumber)

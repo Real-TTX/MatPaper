@@ -62,7 +62,7 @@ public class IndexModel : PageModel
     public bool AsnEnabled => _config.ArchiveNumbersEnabled;
 
     /// <summary>An archive number as it is written on a label (ASN 00017).</summary>
-    public string AsnText(long number) => _config.ResolveBarcodeOptions().AsnReadable(number);
+    public string AsnText(string? prefix, long number) => _config.ResolveBarcodeOptions().AsnReadable(prefix, number);
 
     [BindProperty(SupportsGet = true)]
     public string? Search { get; set; }
@@ -146,6 +146,7 @@ public class IndexModel : PageModel
         DateTime? FileModifiedUtc,
         string? OwnerName,
         long? ArchiveSerialNumber,
+        string? ArchiveNumberPrefix,
         bool IsEInvoice,
         decimal? GrossAmount,
         string? Currency);
@@ -582,14 +583,15 @@ public class IndexModel : PageModel
         if (!string.IsNullOrWhiteSpace(Search))
         {
             var pattern = $"%{Search.Trim()}%";
-            // a number (ASN 00017, asn17, or just 17) finds the paper as well
+            // a number (RE 00017, re17: in its number range; just 17: in every one) finds the paper as well
             var options = _config.ResolveBarcodeOptions();
-            var asn = !options.Enabled ? null : options.ParseAsn(Search.Trim()) ?? (long.TryParse(Search.Trim(), out var plain) && plain > 0 ? plain : (long?)null);
+            var asn = options.Enabled ? options.ParseAsnLoosely(Search) : null;
+            var (prefix, number) = (asn?.Prefix, asn?.Number);
             query = query.Where(d =>
                 EF.Functions.ILike(d.Title, pattern) ||
                 EF.Functions.ILike(d.OriginalFileName, pattern) ||
                 (d.Correspondent != null && EF.Functions.ILike(d.Correspondent.Name, pattern)) ||
-                (asn != null && d.ArchiveSerialNumber == asn));
+                (number != null && d.ArchiveSerialNumber == number && (prefix == null || d.ArchiveNumberPrefix == prefix)));
         }
 
         if (Origin is DocumentOrigin origin)
@@ -661,6 +663,7 @@ public class IndexModel : PageModel
                 d.FileModifiedUtc,
                 d.Owner != null ? d.Owner.DisplayName : null,
                 d.ArchiveSerialNumber,
+                d.ArchiveNumberPrefix,
                 d.IsEInvoice,
                 d.GrossAmount,
                 d.Currency))

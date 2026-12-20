@@ -101,16 +101,29 @@
 
                             @if (Model.AsnEnabled)
                             {
+                                @if (Model.HasSeveralRanges)
+                                {
+                                    <div class="mat-field">
+                                        <label class="mat-label" for="Input_ArchiveNumberPrefix">@L["Number range"]</label>
+                                        <select id="Input_ArchiveNumberPrefix" name="Input.ArchiveNumberPrefix" class="mat-select" disabled="@(!Model.CanEdit)">
+                                            @foreach (var entry in Model.NumberRanges)
+                                            {
+                                                <option value="@entry.Range.Prefix" data-next="@entry.NextFree" selected="@(entry == Model.ChosenRange)">@entry.Range.Label</option>
+                                            }
+                                        </select>
+                                        <span class="mat-hint">@L["Every number range counts for itself: the letters are on the sticker."]</span>
+                                    </div>
+                                }
                                 <mp-field asp-for="Input.ArchiveSerialNumber" kind="number" label='@L["Archive number"]' placeholder='@L["None"]' min="1" step="1" inputmode="numeric" help='@L["The number on the sticker of the paper original: it finds the document in the folder."]'>
                                     @if (Model.CanEdit)
                                     {
-                                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-code-scan="fill" data-code-target="Input_ArchiveSerialNumber" data-tip='@L["Scan the label with the camera"]' aria-label='@L["Scan the label with the camera"]'>@Ui.Icon("scan-barcode")</button>
+                                        <button type="button" class="mat-btn mat-btn--secondary mat-btn--icon" data-code-scan="fill" data-code-target="Input_ArchiveSerialNumber" data-code-range="Input_ArchiveNumberPrefix" data-tip='@L["Scan the label with the camera"]' aria-label='@L["Scan the label with the camera"]'>@Ui.Icon("scan-barcode")</button>
                                     }
                                 </mp-field>
                                 @if (Model.CanEdit)
                                 {
                                     <div class="mat-row mat-field--full">
-                                        <mp-button variant="secondary" size="sm" type="button" icon="plus" data-asn-next="@Model.NextFreeNumber" data-asn-target="Input_ArchiveSerialNumber">@L["Next free number"]</mp-button>
+                                        <mp-button variant="secondary" size="sm" type="button" icon="plus" data-asn-next="@(Model.ChosenRange?.NextFree ?? 1)" data-asn-target="Input_ArchiveSerialNumber" data-asn-range="Input_ArchiveNumberPrefix">@L["Next free number"]</mp-button>
                                         @if (Model.CanReadNumber)
                                         {
                                             <mp-button variant="secondary" size="sm" icon="search" handler="ReadNumber" formnovalidate="" data-tip='@L["Look for a label on the first page of the document"]'>@L["Read from document"]</mp-button>
@@ -282,9 +295,25 @@
                                 </div>
                                 @if (Model.ArchiveNumberText is null && Model.CanEdit)
                                 {
-                                    <div class="mat-field mat-field--auto">
-                                        <label class="mat-check"><input type="checkbox" name="assign" value="true" checked /><span class="mat-check__text">@L["Give it the next free number ({0})", Model.NextFreeNumber]</span></label>
-                                    </div>
+                                    @if (Model.HasSeveralRanges)
+                                    {
+                                        <div class="mat-field">
+                                            <label class="mat-label" for="stamp-range">@L["Next free number"]</label>
+                                            <select id="stamp-range" name="range" class="mat-select">
+                                                @foreach (var entry in Model.NumberRanges)
+                                                {
+                                                    <option value="@entry.Range.Prefix" selected="@(entry == Model.ChosenRange)">@entry.Range.Readable(entry.NextFree)@(entry.Range.Name.Length == 0 ? "" : $" ({entry.Range.Name})")</option>
+                                                }
+                                            </select>
+                                            <input type="hidden" name="assign" value="true" />
+                                        </div>
+                                    }
+                                    else
+                                    {
+                                        <div class="mat-field mat-field--auto">
+                                            <label class="mat-check"><input type="checkbox" name="assign" value="true" checked /><span class="mat-check__text">@L["Give it the next free number ({0})", Model.ChosenRange?.NextFree ?? 1]</span></label>
+                                        </div>
+                                    }
                                 }
                                 <div class="mat-field mat-field--auto">
                                     <button class="mat-btn mat-btn--primary" type="submit" @(Model.ArchiveNumberText is null && !Model.CanEdit ? "disabled" : "")>@Ui.Icon("printer")<span>@L["Create PDF"]</span></button>

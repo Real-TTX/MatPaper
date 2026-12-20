@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using MatPaper.Configuration;
 using MatPaper.Data;
+using MatPaper.Services.Barcodes;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
@@ -165,7 +166,7 @@ public sealed class DocumentStorageService
     /// Resolves the template tokens for the given metadata into a sanitized,
     /// forward-slash relative path (no leading slash, no traversal).
     /// <paramref name="archiveNumber"/> is the number of the paper original: <c>{Asn}</c> becomes the code as the label
-    /// writes it (ASN00017) and nothing for a document that has none.
+    /// writes it (ASN00017, RE00017) and nothing for a document that has none.
     /// </summary>
     public string BuildRelativePath(
         StorageLocation loc,
@@ -175,7 +176,7 @@ public sealed class DocumentStorageService
         string? documentTypeName,
         string originalFileName,
         Guid? documentToken = null,
-        long? archiveNumber = null)
+        ArchiveNumber? archiveNumber = null)
     {
         ArgumentNullException.ThrowIfNull(loc);
 
@@ -199,7 +200,7 @@ public sealed class DocumentStorageService
             ["{Title}"] = SanitizeTokenValue(string.IsNullOrWhiteSpace(titleValue) ? noTitle : titleValue),
             // Keep the leading dot; only strip separators/invalid chars.
             ["{Ext}"] = SanitizeTokenValue(extension),
-            ["{Asn}"] = archiveNumber is long number ? SanitizeTokenValue(_config.ResolveBarcodeOptions().AsnText(number)) : string.Empty
+            ["{Asn}"] = archiveNumber is { } number ? SanitizeTokenValue(_config.ResolveBarcodeOptions().AsnText(number.Prefix, number.Number)) : string.Empty
         };
 
         // The document's own id: {Id} is its first 8 hex digits, {Token} the whole thing.

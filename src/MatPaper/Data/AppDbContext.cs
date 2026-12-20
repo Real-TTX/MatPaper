@@ -228,9 +228,10 @@ public class AppDbContext : DbContext
             // Duplicate detection when a found document is analysed.
             entity.HasIndex(d => d.ContentHash);
 
-            // The number of the paper original is the number of one document - a deleted one gives it up
-            // (UpdateState 0 = Deleted), so the sticker can go on the next sheet.
-            entity.HasIndex(d => d.ArchiveSerialNumber)
+            // The number of the paper original is, within its number range, the number of one document - a deleted one
+            // gives it up (UpdateState 0 = Deleted), so the sticker can go on the next sheet.
+            entity.Property(d => d.ArchiveNumberPrefix).HasMaxLength(Services.Barcodes.ArchiveNumberRange.MaxPrefixLength);
+            entity.HasIndex(d => new { d.ArchiveNumberPrefix, d.ArchiveSerialNumber })
                 .IsUnique()
                 .HasFilter("\"ArchiveSerialNumber\" IS NOT NULL AND \"UpdateState\" <> 0");
         });

@@ -112,8 +112,14 @@ public class EditModel : PageModel
     /// <summary>The archive number feature is switched on (System, Archive numbers): only then the page has anything of it.</summary>
     public bool AsnEnabled => _config.ArchiveNumbersEnabled;
 
-    /// <summary>The number the "Next free number" button puts into the field (only for those who may edit).</summary>
-    public long NextFreeNumber { get; private set; }
+    /// <summary>The number ranges with the number the "Next free number" button puts into the field, the default range first.</summary>
+    public IReadOnlyList<ArchiveNumberRangeUse> NumberRanges { get; private set; } = [];
+
+    /// <summary>The range is a field of its own as soon as there is more than one to choose from.</summary>
+    public bool HasSeveralRanges => NumberRanges.Count > 1;
+
+    /// <summary>The range the field shows (the one of the document, else the default).</summary>
+    public ArchiveNumberRangeUse? ChosenRange => NumberRanges.FirstOrDefault(r => r.Range.Prefix == Input.ArchiveNumberPrefix) ?? NumberRanges.FirstOrDefault();
 
     /// <summary>The number as it is written on a label (ASN 00017), or null when the document has none.</summary>
     public string? ArchiveNumberText { get; private set; }
@@ -131,6 +137,9 @@ public class EditModel : PageModel
 
         /// <summary>The number of the paper original (the sticker on it); empty = none.</summary>
         public long? ArchiveSerialNumber { get; set; }
+
+        /// <summary>The letters of the number range the number counts in.</summary>
+        public string? ArchiveNumberPrefix { get; set; }
         public long? DocumentTypeId { get; set; }
         public long? CorrespondentId { get; set; }
         public long? ProjectId { get; set; }
@@ -176,6 +185,7 @@ public class EditModel : PageModel
             Title = document.Title,
             DocumentDate = document.DocumentDate,
             ArchiveSerialNumber = document.ArchiveSerialNumber,
+            ArchiveNumberPrefix = document.ArchiveNumberPrefix,
             DocumentTypeId = document.DocumentTypeId,
             CorrespondentId = document.CorrespondentId,
             ProjectId = document.ProjectId,
@@ -218,13 +228,10 @@ public class EditModel : PageModel
 
         if (AsnEnabled)
         {
-            ArchiveNumberText = document.ArchiveSerialNumber is long number ? _config.ResolveBarcodeOptions().AsnReadable(number) : null;
+            ArchiveNumberText = document.ArchiveSerialNumber is long number ? _config.ResolveBarcodeOptions().AsnReadable(document.ArchiveNumberPrefix, number) : null;
             CanStamp = string.Equals(Path.GetExtension(document.OriginalFileName), ".pdf", StringComparison.OrdinalIgnoreCase);
             CanReadNumber = BarcodeReader.Supports(Path.GetExtension(document.OriginalFileName));
-            if (CanEdit)
-            {
-                NextFreeNumber = await _numbers.NextFreeAsync(HttpContext.RequestAborted);
-            }
+            NumberRanges = await _numbers.ListAsync(HttpContext.RequestAborted);
         }
     }
 
@@ -542,8 +549,8 @@ public class EditModel : PageModel
 
         // The archive number is the number of one document: a positive number nobody else has. (Switched off, the
         // page has no such field and the number the document has stays as it is.)
-        var archiveNumber = AsnEnabled ? Input.ArchiveSerialNumber : document.ArchiveSerialNumber;
-        if (AsnEnabled && Input.ArchiveSerialNumber is long wantedNumber && wantedNumber != document.ArchiveSerialNumber)
+        var archiveNumber = AsnEnabled ? TypedNumber(document) : document.GetArchiveNumber();
+        if (archiveNumber is { } wantedNumber && wantedNumber != document.GetArchiveNumber())
         {
             await ValidateArchiveNumberAsync(wantedNumber, document.Id);
         }
@@ -676,7 +683,7 @@ public class EditModel : PageModel
         document.CorrespondentId = Input.CorrespondentId;
         document.ProjectId = Input.ProjectId;
         document.StorageLocationId = Input.StorageLocationId;
-        document.ArchiveSerialNumber = archiveNumber;
+        document.SetArchiveNumber(archiveNumber);
         if (amounts is { } typed)
         {
             document.GrossAmount = typed.Gross;
@@ -815,11 +822,13 @@ public class EditModel : PageModel
 
         // the field shows what was found, not what was in it
         ModelState.Remove("Input.ArchiveSerialNumber");
-        if (found is long number)
+        ModelState.Remove("Input.ArchiveNumberPrefix");
+        if (found is { } number)
         {
-            Input.ArchiveSerialNumber = number;
-            this.NotifyNow(_l["Found {0} on the first page. Save to take it over.", options.AsnReadable(number)].Value, NoticeKind.Info);
-            if (number != document.ArchiveSerialNumber)
+            Input.ArchiveSerialNumber = number.Number;
+            Input.ArchiveNumberPrefix = number.Prefix;
+            this.NotifyNow(_l["Found {0} on the first page. Save to take it over.", options.AsnReadable(number.Prefix, number.Number)].Value, NoticeKind.Info);
+            if (number != document.GetArchiveNumber())
             {
                 await ValidateArchiveNumberAsync(number, document.Id);
             }
@@ -833,21 +842,31 @@ public class EditModel : PageModel
         return Page();
     }
 
+    /// <summary>The number in the field with the range beside it (without that field: the range of the document, else the default one).</summary>
+    private ArchiveNumber? TypedNumber(Document document)
+    {
+        var ranges = _config.ResolveBarcodeOptions();
+        return Input.ArchiveSerialNumber is long number
+            ? new ArchiveNumber(ranges.FindRange(Input.ArchiveNumberPrefix)?.Prefix ?? document.ArchiveNumberPrefix ?? ranges.DefaultRange.Prefix, number)
+            : null;
+    }
+
     /// <summary>
-    /// Checks a number typed into the field: a positive number that no other document has. When another one has it,
-    /// the message names it if the user may see it.
+    /// Checks a number typed into the field: a positive number that no other document has in its range. When another one
+    /// has it, the message names it if the user may see it.
     /// </summary>
-    private async Task ValidateArchiveNumberAsync(long number, long documentId)
+    private async Task ValidateArchiveNumberAsync(ArchiveNumber number, long documentId)
     {
         const string field = "Input.ArchiveSerialNumber";
-        if (number < 1 || number > 999_999_999_999)
+        if (number.Number is < 1 or > ArchiveNumberRange.MaxNumber)
         {
             ModelState.AddModelError(field, _l["Enter a whole number greater than zero."]);
             return;
         }
 
         var holder = await _db.Documents.AsNoTracking()
-            .Where(d => d.ArchiveSerialNumber == number && d.UpdateState != UpdateState.Deleted && d.Id != documentId)
+            .Holding(number)
+            .Where(d => d.Id != documentId)
             .Select(d => new { d.Id, d.Title })
             .FirstOrDefaultAsync(HttpContext.RequestAborted);
         if (holder is null)

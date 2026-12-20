@@ -122,7 +122,7 @@ public sealed partial class DocumentApiService
             existing = known.FirstOrDefault(k => k.Id == learned.CorrespondentId);
         }
 
-        long? number = null;
+        ArchiveNumber? number = null;
         var extension = Path.GetExtension(document.OriginalFileName);
         if (_config.ArchiveNumbersEnabled && BarcodeReader.Supports(extension)
             && await DocumentAccess.CanEditAsync(_db, document, _user.UserId, _user.IsAdmin, ct))
@@ -144,7 +144,7 @@ public sealed partial class DocumentApiService
             }
         }
 
-        return new SuggestionsAnswer(proposed, existing, number);
+        return new SuggestionsAnswer(proposed, existing, number?.Number, number?.Prefix);
     }
 
     /// <summary>
@@ -290,22 +290,27 @@ public sealed partial class DocumentApiService
     /// <summary>Whether archive numbers are on and how they are written.</summary>
     public ArchiveNumbersInfo ArchiveNumbers()
     {
-        var digits = Math.Clamp(_barcodes.AsnDigits, 1, 12);
-        var format = _barcodes.AsnReadable(0);
-        return new ArchiveNumbersInfo(_config.ArchiveNumbersEnabled, format, format[..^(digits + 1)], digits);
+        var ranges = _barcodes.Ranges.Select(r => new NumberRangeInfo(r.Prefix, r.Name, r.Digits, r.Readable(0))).ToList();
+        var standard = _barcodes.DefaultRange;
+        return new ArchiveNumbersInfo(_config.ArchiveNumbersEnabled, standard.Readable(0), standard.Prefix, standard.Digits, ranges);
     }
 
-    /// <summary>The next free archive number, as the document page offers it; a 409 while archive numbers are off.</summary>
-    public async Task<NextArchiveNumber> NextArchiveNumberAsync(CancellationToken ct)
+    /// <summary>The next free archive number of a range (the default one without letters), as the document page offers it; a 409 while archive numbers are off.</summary>
+    public async Task<NextArchiveNumber> NextArchiveNumberAsync(string? prefix, CancellationToken ct)
     {
         if (!_config.ArchiveNumbersEnabled)
         {
             throw new ApiException(409, "archiveNumbers", L("Archive numbers are switched off (System → Archive numbers)."));
         }
 
-        var number = await _numbers.NextFreeAsync(ct);
-        return new NextArchiveNumber(number, _barcodes.AsnReadable(number));
+        var next = await _numbers.NextFreeAsync(RangePrefix("prefix", prefix), ct);
+        return new NextArchiveNumber(next.Number, _barcodes.AsnReadable(next.Prefix, next.Number), next.Prefix);
     }
+
+    /// <summary>The letters of a range as it writes them; null for none, a 400 at <paramref name="field"/> for letters no range has.</summary>
+    private string? RangePrefix(string field, string? prefix)
+        => string.IsNullOrWhiteSpace(prefix) ? null
+            : _barcodes.FindRange(prefix)?.Prefix ?? throw new ApiException(400, field, L("There is no number range with the letters {0}.", prefix.Trim()));
 
     /// <summary>A document the person sees (404) and owns or administers (403): sharing it with the public is the owner's.</summary>
     private async Task SharedByOwnerAsync(long id, CancellationToken ct)

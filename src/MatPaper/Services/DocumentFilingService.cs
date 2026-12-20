@@ -105,7 +105,7 @@ public sealed class DocumentFilingService(
             documentTypeName,
             document.OriginalFileName,
             document.Token,
-            document.ArchiveSerialNumber);
+            document.GetArchiveNumber());
 
         // Files MatPaper never placed itself live in folders the user created. Moving one on
         // request is fine; tidying up the folders around it is not.
@@ -209,7 +209,7 @@ public sealed class DocumentFilingService(
                 var desired = storage.BuildRelativePath(
                     location, document.Title,
                     document.DocumentDate ?? document.FileModifiedUtc ?? document.CreateDate,
-                    correspondentName, typeName, document.OriginalFileName, document.Token, document.ArchiveSerialNumber);
+                    correspondentName, typeName, document.OriginalFileName, document.Token, document.GetArchiveNumber());
 
                 oldPath = document.RelativePath;
                 var newPath = await storage.MoveAsync(location, oldPath, desired, ct, cleanupEmptyDirectories: true).ConfigureAwait(false);

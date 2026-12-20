@@ -15,6 +15,8 @@
     var border = form.querySelector("[data-labels-border]");
     var nextLabel = document.querySelector("[data-labels-next]");
     var lastLabel = document.querySelector("[data-labels-last]");
+    var example = document.querySelector("[data-labels-example]");
+    var range = form.querySelector("[data-labels-range]");   // only with several number ranges
 
     function perPage() {
         var option = format.options[format.selectedIndex];
@@ -51,6 +53,18 @@
     });
     sync();
 
+    // another number range: its own numbers go on
+    if (range) {
+        range.addEventListener("change", function () {
+            var chosen = range.options[range.selectedIndex];
+            var last = parseInt(chosen.getAttribute("data-last"), 10);
+            start.value = chosen.getAttribute("data-next");
+            if (nextLabel) { nextLabel.textContent = chosen.getAttribute("data-next"); }
+            if (lastLabel) { lastLabel.textContent = last > 0 ? last : "—"; }
+            if (example) { example.textContent = chosen.getAttribute("data-example"); }
+        });
+    }
+
     // A printed sheet has used up its numbers: the next sheet starts behind them. A test print does not.
     form.addEventListener("submit", function () {
         if (border && border.checked) { return; }
@@ -63,6 +77,11 @@
             skip.value = 0;
             if (nextLabel) { nextLabel.textContent = next; }
             if (lastLabel) { lastLabel.textContent = next - 1; }
+            if (range) {
+                var printed = range.options[range.selectedIndex];
+                printed.setAttribute("data-next", next);
+                printed.setAttribute("data-last", next - 1);
+            }
         }, 400);
     });
 })();

@@ -245,7 +245,7 @@
         }, 3000);
     }
 
-    // ---- Archive numbers: "Next free number" fills the field beside it; printing a copy with a number that was just given (the box
+    // ---- Archive numbers: "Next free number" fills the field beside it (with several number ranges the one that is chosen); printing a copy with a number that was just given (the box
     // "give it the next free number") makes the page show it afterwards.
     function wireArchiveNumbers() {
         doc.addEventListener("click", function (event) {
@@ -254,7 +254,9 @@
             var field = closest(button, ".mat-field");
             var input = button.hasAttribute("data-asn-target") ? doc.getElementById(button.getAttribute("data-asn-target")) : field && field.querySelector("input");
             if (!input) { return; }
-            input.value = button.getAttribute("data-asn-next");
+            var range = button.hasAttribute("data-asn-range") ? doc.getElementById(button.getAttribute("data-asn-range")) : null;
+            var chosen = range && range.options ? range.options[range.selectedIndex] : null;
+            input.value = chosen && chosen.getAttribute("data-next") || button.getAttribute("data-asn-next");
             input.dispatchEvent(new Event("input", { bubbles: true }));
             input.focus();
         });
@@ -263,7 +265,7 @@
             var form = event.target;
             if (!form.matches || !form.matches("[data-stamp-form]")) { return; }
             var assign = form.querySelector("input[name=assign]");
-            if (assign && assign.checked) {
+            if (assign && (assign.checked || assign.type === "hidden")) {
                 // the PDF opens in a new tab; this page learns about the new number by loading again
                 window.setTimeout(function () { window.location.reload(); }, 1500);
             }

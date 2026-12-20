@@ -32,19 +32,52 @@
                               help='@L["Turns everything on: the number on a document, labels and separator sheets, reading codes when a file is added, and scanning a label with the camera."]' />
 
                     <div class="mat-form__grid" data-show-if="Setup.Enabled" data-show-value="true">
-                        <mp-field asp-for="Setup.AsnPrefix" label='@L["Letters before the number"]' autocomplete="off" mono="true"
-                                  help='@L["A label says ASN00017 with the letters ASN. Labels that were printed with other letters are not recognised anymore after a change."]' />
-                        <mp-field asp-for="Setup.AsnDigits" kind="number" label='@L["Digits of the number"]' inputmode="numeric"
-                                  help='@L["The number is filled up with zeros: 5 digits give 00017."]' />
                         <mp-field asp-for="Setup.HighResolution" kind="switch" label='@L["Look for small labels more thoroughly (slower)"]' full="true" />
                     </div>
 
                     @if (!Model.Enabled)
                     {
-                        <p class="mat-muted">@L["After saving, the tabs Labels and Separator sheets appear here."]</p>
+                        <p class="mat-muted">@L["After saving, the number ranges and the tabs Labels and Separator sheets appear here."]</p>
                     }
                 </div>
             </div>
+
+            @if (Model.Enabled)
+            {
+                <div class="mat-card">
+                    <div class="mat-card__head"><h2 class="mat-card__title">@L["Number ranges"]</h2></div>
+                    <div class="mat-card__body mat-stack">
+                        <p class="mat-muted">@L["Every number range has letters of its own and counts for itself: ASN 00017 and RE 00017 are two papers. One range is enough for a single row of folders; a second one keeps another row apart, such as the invoices or a club."]</p>
+                        <mp-table item-count="Model.Ranges.Count" caption='@L["Number ranges"]'>
+                            <thead>
+                                <tr>
+                                    <th scope="col">@L["A label says"]</th>
+                                    <th scope="col">@L["Name"]</th>
+                                    <th scope="col" class="mat-num">@L["Documents"]</th>
+                                    <th scope="col" class="mat-num mat-hide-sm">@L["Next free number"]</th>
+                                    <th scope="col"><span class="mat-sr-only">@L["Actions"]</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var entry in Model.Ranges)
+                                {
+                                    var url = $"/System/ArchiveNumbers/Range?prefix={entry.Range.Prefix}";
+                                    <tr data-row-href="@url">
+                                        <td><div class="mat-table__name mat-mono"><a href="@url">@entry.Range.Readable(1)</a></div></td>
+                                        <td>@(entry.Range.Name.Length == 0 ? "—" : entry.Range.Name) @if (entry.IsDefault && Model.Ranges.Count > 1) {<span class="mat-pill mat-pill--plain">@L["Default"]</span>}</td>
+                                        <td class="mat-num">@entry.Documents</td>
+                                        <td class="mat-num mat-hide-sm">@entry.NextFree</td>
+                                        <td class="mat-table__cell-actions">
+                                            <div class="mat-table__actions"><mp-icon-button icon="edit" label='@L["Edit"]' href="@url" /></div>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </mp-table>
+                        <div><mp-button variant="secondary" href="/System/ArchiveNumbers/Range" icon="plus">@L["New number range"]</mp-button></div>
+                    </div>
+                </div>
+            }
 
             <mp-button-row>
                 <mp-button variant="primary" icon="save">@L["Save"]</mp-button>
@@ -111,11 +144,11 @@
 
                     <dl class="mat-kv">
                         <dt>@L["Next free number"]</dt>
-                        <dd class="mat-mono" data-labels-next>@Model.NextFree</dd>
+                        <dd class="mat-mono" data-labels-next>@Model.LabelRange.NextFree</dd>
                         <dt>@L["Printed so far"]</dt>
-                        <dd class="mat-mono" data-labels-last>@(Model.LastPrinted > 0 ? Model.LastPrinted.ToString() : "—")</dd>
+                        <dd class="mat-mono" data-labels-last>@(Model.LabelRange.LastPrinted > 0 ? Model.LabelRange.LastPrinted.ToString() : "—")</dd>
                         <dt>@L["A label says"]</dt>
-                        <dd class="mat-mono">@Model.ExampleText</dd>
+                        <dd class="mat-mono" data-labels-example>@Model.LabelRange.Range.Readable(1)</dd>
                     </dl>
                 </div>
             </div>
@@ -126,6 +159,19 @@
                 <div class="mat-card">
                     <div class="mat-card__head"><h2 class="mat-card__title">@L["Create PDF"]</h2></div>
                     <div class="mat-card__body mat-stack">
+                        @if (Model.Ranges.Count > 1)
+                        {
+                            <div class="mat-field">
+                                <label class="mat-label" for="labels-range">@L["Number range"]</label>
+                                <select id="labels-range" name="Input.Range" class="mat-select" data-labels-range>
+                                    @foreach (var entry in Model.Ranges)
+                                    {
+                                        <option value="@entry.Range.Prefix" data-next="@entry.NextFree" data-last="@entry.LastPrinted" data-example="@entry.Range.Readable(1)" selected="@(entry == Model.LabelRange)">@entry.Range.Label</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+
                         <div class="mat-field">
                             <label class="mat-label" for="labels-format">@L["Sticker sheet"]</label>
                             <select id="labels-format" name="Input.Format" class="mat-select" data-labels-format>

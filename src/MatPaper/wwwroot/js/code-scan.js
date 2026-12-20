@@ -10,7 +10,8 @@
 //
 //   <button data-code-scan="open">                         opens the document that has the number
 //   <button data-code-scan="fill" data-code-target="id">   puts the number into the input with that id
-//   MatPaperCodeScan.open({ mode: "open" | "fill", target: input })
+//      data-code-range="id"                                 and its number range into the select with that id (when there are several)
+//   MatPaperCodeScan.open({ mode: "open" | "fill", target: input, range: select })
 (function () {
     "use strict";
 
@@ -30,7 +31,7 @@
 
     var SPRITE = { close: "x", torch: "flashlight", camera: "camera" };
 
-    var root = null, ui = {}, mode = "open", targetInput = null;
+    var root = null, ui = {}, mode = "open", targetInput = null, rangeSelect = null;
     var stream = null, track = null, timer = null, statusTimer = null, inFlight = 0, torchOn = false;
     var state = "closed";      // closed | scanning | result
     var last = null, lastSource = "live", ignore = null, best = 0, lastSent = 0;
@@ -357,6 +358,7 @@
                 var data = new FormData();
                 data.append("image", blob, "label.jpg");
                 if (photo) { data.append("photo", "true"); }
+                if (mode === "fill" && rangeSelect) { data.append("range", rangeSelect.value); }   // a label without letters is meant in it
                 fetch(URL_SCAN, { method: "POST", body: data, headers: { RequestVerificationToken: token() }, credentials: "same-origin" })
                     .then(function (response) {
                         if (!response.ok) { throw new Error("http " + response.status); }
@@ -393,7 +395,7 @@
         var now = Date.now();
         if (res.status === "asn") {
             // the label that was just turned down is still in front of the camera: not again
-            if (source === "live" && ignore && ignore.asn === res.asn) { ignore.seen = now; return true; }
+            if (source === "live" && ignore && ignore.text === res.text) { ignore.seen = now; return true; }
             showResult(res, source);
             return true;
         }
@@ -449,6 +451,10 @@
     function proceed() {
         if (!last) { return; }
         if (mode === "fill" && targetInput) {
+            if (rangeSelect && last.range) {
+                rangeSelect.value = last.range;
+                rangeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+            }
             targetInput.value = last.asn;
             targetInput.dispatchEvent(new Event("input", { bubbles: true }));
             targetInput.dispatchEvent(new Event("change", { bubbles: true }));
@@ -465,7 +471,7 @@
 
     // The wrong label: back to looking. The one that was just turned down is not offered again while it stays in view.
     function again() {
-        if (last) { ignore = { asn: last.asn, seen: Date.now() }; }
+        if (last) { ignore = { text: last.text, seen: Date.now() }; }
         hideCard();
         state = "scanning";
         best = 0;
@@ -480,6 +486,7 @@
     function open(options) {
         mode = (options && options.mode) || "open";
         targetInput = (options && options.target) || null;
+        rangeSelect = (options && options.range) || null;
         if (!root) { build(); }
         state = "scanning";
         last = null;
@@ -507,8 +514,12 @@
         var trigger = event.target && event.target.closest ? event.target.closest("[data-code-scan]") : null;
         if (!trigger) { return; }
         event.preventDefault();
-        var id = trigger.getAttribute("data-code-target");
-        open({ mode: trigger.getAttribute("data-code-scan") === "fill" ? "fill" : "open", target: id ? document.getElementById(id) : null });
+        var id = trigger.getAttribute("data-code-target"), range = trigger.getAttribute("data-code-range");
+        open({
+            mode: trigger.getAttribute("data-code-scan") === "fill" ? "fill" : "open",
+            target: id ? document.getElementById(id) : null,
+            range: range ? document.getElementById(range) : null
+        });
     });
 
     window.MatPaperCodeScan = { open: open, close: closeScanner };

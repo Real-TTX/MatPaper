@@ -29,7 +29,14 @@ public sealed record DocumentItem
     /// <summary>pending (in the inbox), reviewed (confirmed) or ignored.</summary>
     public string Review { get; init; } = "pending";
 
+    /// <summary>The number of the paper original, counted in its number range (<see cref="ArchiveNumberPrefix"/>).</summary>
     public long? ArchiveSerialNumber { get; init; }
+
+    /// <summary>The letters of the number range (<c>RE</c>); null without a number.</summary>
+    public string? ArchiveNumberPrefix { get; init; }
+
+    /// <summary>The number as its label says it (<c>RE 00017</c>); null without a number.</summary>
+    public string? ArchiveNumberText { get; init; }
     public string FileName { get; init; } = string.Empty;
     public string ContentType { get; init; } = "application/octet-stream";
     public long FileSize { get; init; }
@@ -125,8 +132,14 @@ public sealed record DocumentChange
     /// <summary>The project by name or id (one the person may see; never made); <c>null</c> or <c>""</c> removes it; missing: unchanged.</summary>
     public System.Text.Json.JsonElement Project { get; init; }
 
-    /// <summary>The number of the paper original; <c>null</c> removes it; a number another document has is a 409.</summary>
+    /// <summary>The number of the paper original; <c>null</c> removes it; a number another document has in the same number range is a 409.</summary>
     public System.Text.Json.JsonElement ArchiveSerialNumber { get; init; }
+
+    /// <summary>
+    /// The number range of the number, by its letters (<c>RE</c>). Without it a document that has a number stays in its range, a new number is in the default
+    /// one. Sent alone it moves the number the document has into that range.
+    /// </summary>
+    public string? ArchiveNumberPrefix { get; init; }
 
     /// <summary>
     /// <c>reviewed</c> takes the document out of the inbox and files it (the inbox's "Confirm"); <c>pending</c> puts a confirmed or an ignored one back into the
@@ -174,7 +187,8 @@ public sealed record DocumentChange
 /// <item><c>inbox</c> – review <c>ignored</c>, storage location and filing mode on confirming, <c>/storage-locations</c>, analyze, process, suggestions;</item>
 /// <item><c>block</c> – <c>DELETE /documents/{id}?block=true</c> and the blocklist; <c>trash</c> – the bin (<c>review=deleted</c>, restore);</item>
 /// <item><c>names</c> – correspondents, tags, document types and projects with all their fields, made, changed and deleted;</item>
-/// <item><c>share</c> – the public links of a document; <c>upload-filing</c> – title, storage location, common area and createNames of an upload.</item>
+/// <item><c>share</c> – the public links of a document; <c>upload-filing</c> – title, storage location, common area and createNames of an upload;</item>
+/// <item><c>number-ranges</c> – archive numbers count in number ranges: <c>archiveNumbers.ranges</c>, <c>archiveNumberPrefix</c> of a document and a change.</item>
 /// </list>
 /// </summary>
 public sealed record MeAnswer(
@@ -183,17 +197,21 @@ public sealed record MeAnswer(
 {
     /// <summary>What every MatPaper of this version can do through the API.</summary>
     public static readonly IReadOnlyList<string> AllFeatures =
-        ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"];
+        ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail", "number-ranges"];
 }
 
 /// <summary>
 /// The archive numbers of the paper originals (System → Archive numbers): whether they are on, and how a number is written on a label – <see cref="Prefix"/>,
-/// a space and the number with leading zeros up to <see cref="Digits"/> (<see cref="Format"/> shows it with zeros: <c>ASN 00000</c>).
+/// a space and the number with leading zeros up to <see cref="Digits"/> (<see cref="Format"/> shows it with zeros: <c>ASN 00000</c>). These are the ones of the
+/// default number range; <see cref="Ranges"/> has every range, the default one first.
 /// </summary>
-public sealed record ArchiveNumbersInfo(bool Enabled, string Format, string Prefix, int Digits);
+public sealed record ArchiveNumbersInfo(bool Enabled, string Format, string Prefix, int Digits, IReadOnlyList<NumberRangeInfo> Ranges);
 
-/// <summary>The next free archive number and how it is written on a label (<c>ASN 00118</c>).</summary>
-public sealed record NextArchiveNumber(long Number, string Text);
+/// <summary>A number range: the letters of its labels (they name it), what it is for (may be empty), its digits and how a label looks (<c>RE 00000</c>).</summary>
+public sealed record NumberRangeInfo(string Prefix, string Name, int Digits, string Format);
+
+/// <summary>The next free archive number of a number range and how it is written on a label (<c>ASN 00118</c>).</summary>
+public sealed record NextArchiveNumber(long Number, string Text, string Prefix);
 
 /// <summary>The answer to an upload: one entry per document that came of the file (a ZIP or a stack with separator sheets gives several).</summary>
 public sealed record UploadAnswer(IReadOnlyList<UploadedDocument> Documents, IReadOnlyList<string> Failed);
@@ -214,10 +232,10 @@ public sealed record StorageLocationItem(long Id, string Name, bool IsDefault, s
 public sealed record AnalyzeInput(bool Overwrite);
 
 /// <summary>
-/// What the text of a document suggests: names for a correspondent that does not exist yet, the existing correspondent it names, and the archive number on a
-/// label on its first page (read from the file; null when there is none, archive numbers are off, or the person may not edit the document).
+/// What the text of a document suggests: names for a correspondent that does not exist yet, the existing correspondent it names, and the archive number
+/// (with the letters of its number range) on a label on its first page (read from the file; null when there is none, archive numbers are off, or the person may not edit the document).
 /// </summary>
-public sealed record SuggestionsAnswer(IReadOnlyList<string> Correspondents, NamedRef? ExistingCorrespondent, long? ArchiveSerialNumber);
+public sealed record SuggestionsAnswer(IReadOnlyList<string> Correspondents, NamedRef? ExistingCorrespondent, long? ArchiveSerialNumber, string? ArchiveNumberPrefix);
 
 /// <summary>An entry of the blocklist: content (its SHA-256) that an import or a storage search skips, for its owner (null: for everybody).</summary>
 public sealed record BlockedItem(long Id, string Name, string? OriginalFileName, string ContentHash, NamedRef? Owner, DateTime Created);

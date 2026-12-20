@@ -20,12 +20,13 @@ public sealed record LabelFormat(
     public double PageHeight => PageHeightMm ?? 297;
 }
 
+/// <param name="Prefix">The letters of the number range.</param>
 /// <param name="Start">The first number.</param>
 /// <param name="Count">How many labels.</param>
 /// <param name="SkipLabels">Labels left blank at the start of the first sheet (one that is partly used).</param>
 /// <param name="Border">Draws a frame around every label: a test print on plain paper shows if it fits.</param>
 public sealed record LabelRequest(
-    LabelFormat Format, long Start, int Count, BarcodeKind Kind = BarcodeKind.Qr, bool ShowText = true, bool Border = false,
+    LabelFormat Format, string Prefix, long Start, int Count, BarcodeKind Kind = BarcodeKind.Qr, bool ShowText = true, bool Border = false,
     int SkipLabels = 0, double OffsetXMm = 0, double OffsetYMm = 0);
 
 /// <summary>Texts of a separator sheet; written without umlauts (the standard fonts of a PDF cannot do them).</summary>
@@ -97,8 +98,8 @@ public static class LabelSheets
         }
 
         var pad = Math.Min(0.9 * Mm, Math.Min(w, h) * 0.08);
-        var code = options.AsnText(number);
-        var text = options.AsnReadable(number);
+        var code = options.AsnText(request.Prefix, number);
+        var text = options.AsnReadable(request.Prefix, number);
         page.SetTextAndFillColor(0, 0, 0);
 
         var wide = w >= h * 1.5;

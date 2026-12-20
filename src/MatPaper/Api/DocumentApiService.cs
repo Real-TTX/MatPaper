@@ -460,22 +460,27 @@ public sealed partial class DocumentApiService
             document.ProjectId = await ProjectIdAsync("project", change.Project, ct);
         }
 
-        if (change.ArchiveSerialNumber.ValueKind != JsonValueKind.Undefined)
+        var range = RangePrefix("archiveNumberPrefix", change.ArchiveNumberPrefix);
+        if (change.ArchiveSerialNumber.ValueKind != JsonValueKind.Undefined || range is not null)
         {
-            long? number = change.ArchiveSerialNumber.ValueKind switch
+            long? wanted = change.ArchiveSerialNumber.ValueKind switch
             {
+                JsonValueKind.Undefined => document.ArchiveSerialNumber,
                 JsonValueKind.Null => null,
                 JsonValueKind.Number when change.ArchiveSerialNumber.TryGetInt64(out var value) && value > 0 => value,
                 _ => throw new ApiException(400, "archiveSerialNumber", "The archive number is a whole number from 1."),
             };
-            if (number is long wanted && wanted != document.ArchiveSerialNumber
-                && await _db.Documents.AnyAsync(d => d.ArchiveSerialNumber == wanted && d.Id != document.Id && d.UpdateState != UpdateState.Deleted, ct))
+
+            // without letters a number stays in the range of the document, as an older client means it
+            ArchiveNumber? number = wanted is long given ? new ArchiveNumber(range ?? document.ArchiveNumberPrefix ?? _barcodes.DefaultRange.Prefix, given) : null;
+            if (number is { } taken && number != document.GetArchiveNumber()
+                && await _db.Documents.Holding(taken).AnyAsync(d => d.Id != document.Id, ct))
             {
                 throw new ApiException(409, "archiveSerialNumber", "Another document has this archive number.");
             }
 
-            refile |= number != document.ArchiveSerialNumber;
-            document.ArchiveSerialNumber = number;
+            refile |= number != document.GetArchiveNumber();
+            document.SetArchiveNumber(number);
         }
 
         return refile;
@@ -679,6 +684,8 @@ public sealed partial class DocumentApiService
     /// <summary>A text of the API in the language of the request (the German ones are in the resources).</summary>
     private string L(string text) => _l[text].Value;
 
+    private string L(string text, params object[] values) => _l[text, values].Value;
+
     private static decimal? Round(decimal? value) => value is decimal v ? Math.Round(v, 2, MidpointRounding.AwayFromZero) : null;
 
     /// <summary>
@@ -747,7 +754,7 @@ public sealed partial class DocumentApiService
     private sealed record Row(
         long Id, string Title, DateTime? DocumentDate, DateTime CreateDate, DateTime UpdateDate,
         NamedRef? Correspondent, NamedRef? DocumentType, NamedRef? Project, List<TagRef> Tags,
-        ReviewState ReviewState, long? ArchiveSerialNumber, string OriginalFileName, long FileSize, int PageCount, string? ContentHash,
+        ReviewState ReviewState, long? ArchiveSerialNumber, string? ArchiveNumberPrefix, string OriginalFileName, long FileSize, int PageCount, string? ContentHash,
         string? InvoiceNumber, decimal? NetAmount, decimal? TaxAmount, decimal? GrossAmount, string? Currency, DateTime? DueDate,
         bool IsEInvoice, bool HasEInvoiceXml, string? SellerVatId, string? SellerIban, string? BuyerName, string? BuyerReference,
         OcrState OcrState, NamedRef? StorageLocation, long? OwnerId, NamedRef? Owner, bool IsCommon, bool IsStaged, UpdateState UpdateState);
@@ -759,7 +766,7 @@ public sealed partial class DocumentApiService
             d.DocumentType != null ? new NamedRef(d.DocumentType.Id, d.DocumentType.Name) : null,
             d.Project != null ? new NamedRef(d.Project.Id, d.Project.Name) : null,
             d.DocumentTags.Where(t => t.Tag != null).OrderBy(t => t.Tag!.Name).Select(t => new TagRef(t.Tag!.Id, t.Tag.Name, t.Tag.Color)).ToList(),
-            d.ReviewState, d.ArchiveSerialNumber, d.OriginalFileName, d.FileSize, d.PageCount, d.ContentHash,
+            d.ReviewState, d.ArchiveSerialNumber, d.ArchiveNumberPrefix, d.OriginalFileName, d.FileSize, d.PageCount, d.ContentHash,
             d.InvoiceNumber, d.NetAmount, d.TaxAmount, d.GrossAmount, d.Currency, d.DueDate,
             d.IsEInvoice, d.HasEInvoiceXml, d.SellerVatId, d.SellerIban, d.BuyerName, d.BuyerReference,
             d.OcrState,
@@ -797,6 +804,8 @@ public sealed partial class DocumentApiService
         Tags = r.Tags,
         Review = r.ReviewState.ToString().ToLowerInvariant(),
         ArchiveSerialNumber = r.ArchiveSerialNumber,
+        ArchiveNumberPrefix = r.ArchiveNumberPrefix,
+        ArchiveNumberText = r.ArchiveSerialNumber is long number ? _barcodes.AsnReadable(r.ArchiveNumberPrefix, number) : null,
         FileName = r.OriginalFileName,
         ContentType = DocumentContentType.FromFileName(r.OriginalFileName),
         FileSize = r.FileSize,

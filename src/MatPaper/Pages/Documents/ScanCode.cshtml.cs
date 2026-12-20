@@ -42,9 +42,10 @@ public class ScanCodeModel : PageModel
     /// <c>status</c> is <c>none</c> (no code in the picture), <c>other</c> (a code that is no archive number),
     /// <c>busy</c> (try again in a moment) or <c>asn</c> - with <c>found</c>, <c>id</c>, <c>title</c>, <c>subtitle</c>
     /// and <c>url</c> of the document when there is one. <paramref name="photo"/> is a photo taken with the camera app:
-    /// big, and looked at with more care than a frame of the live camera.
+    /// big, and looked at with more care than a frame of the live camera. <paramref name="range"/> is the number range the
+    /// page has chosen for a document: a label without letters is meant in it (without one: in any range).
     /// </summary>
-    public async Task<IActionResult> OnPostAsync(IFormFile? image, bool photo, CancellationToken ct)
+    public async Task<IActionResult> OnPostAsync(IFormFile? image, bool photo, string? range, CancellationToken ct)
     {
         if (!_config.ArchiveNumbersEnabled)
         {
@@ -88,22 +89,30 @@ public class ScanCodeModel : PageModel
         var options = _config.ResolveBarcodeOptions();
         foreach (var text in texts)
         {
-            if (options.ParseAsnLoosely(text) is not long number)
+            if (options.ParseAsnLoosely(text) is not { } wanted)
             {
                 continue;
             }
 
-            var document = await _db.Documents.AsNoTracking()
+            var number = wanted.Number;
+            var prefix = wanted.Prefix ?? options.FindRange(range)?.Prefix;
+            var holders = await _db.Documents.AsNoTracking()
                 .AccessibleTo(_currentUser)
-                .Where(d => d.ArchiveSerialNumber == number && d.UpdateState != UpdateState.Deleted)
+                .Where(d => d.ArchiveSerialNumber == number && (prefix == null || d.ArchiveNumberPrefix == prefix) && d.UpdateState != UpdateState.Deleted)
                 .Select(d => new
                 {
                     d.Id,
                     d.Title,
+                    d.ArchiveNumberPrefix,
                     Correspondent = d.Correspondent != null ? d.Correspondent.Name : null,
                     Date = d.DocumentDate ?? d.CreateDate
                 })
-                .FirstOrDefaultAsync(ct);
+                .ToListAsync(ct);
+
+            // a bare number can stand in several ranges: the first range that has a document with it
+            var document = options.Ranges.Select(r => holders.FirstOrDefault(d => d.ArchiveNumberPrefix == r.Prefix)).FirstOrDefault(d => d is not null)
+                ?? holders.FirstOrDefault();
+            prefix ??= document?.ArchiveNumberPrefix;
 
             string? subtitle = null;
             if (document is not null)
@@ -115,7 +124,8 @@ public class ScanCodeModel : PageModel
             {
                 status = "asn",
                 asn = number,
-                text = options.AsnReadable(number),
+                range = options.RangeOf(prefix).Prefix,
+                text = options.AsnReadable(prefix, number),
                 found = document is not null,
                 id = document?.Id,
                 title = document?.Title,

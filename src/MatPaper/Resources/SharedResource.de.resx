@@ -1144,7 +1144,6 @@
   <data name="Enter 1 to 32 characters." xml:space="preserve"><value>1 bis 32 Zeichen eingeben.</value></data>
   <data name="The separator text must differ from a label: it would be read as an archive number." xml:space="preserve"><value>Der Text muss sich von einem Etikett unterscheiden: Er würde als Archivnummer gelesen.</value></data>
   <data name="Letters before the number" xml:space="preserve"><value>Buchstaben vor der Nummer</value></data>
-  <data name="A label says ASN00017 with the letters ASN. Labels that were printed with other letters are not recognised anymore after a change." xml:space="preserve"><value>Ein Etikett sagt ASN00017 mit den Buchstaben ASN. Etiketten, die mit anderen Buchstaben gedruckt wurden, werden nach einer Änderung nicht mehr erkannt.</value></data>
   <data name="Digits of the number" xml:space="preserve"><value>Stellen der Nummer</value></data>
   <data name="The number is filled up with zeros: 5 digits give 00017." xml:space="preserve"><value>Die Nummer wird mit Nullen aufgefüllt: 5 Stellen ergeben 00017.</value></data>
   <data name="Cut a scan at separator sheets" xml:space="preserve"><value>Scan an Trennblättern teilen</value></data>
@@ -1234,7 +1233,6 @@
   <data name="An archive number marks a paper original: a label with the number is stuck on the paper and read again when the paper is scanned. So you find the paper in the folder by its number, and the document on the screen. Switched off, nothing of it shows anywhere in the app." xml:space="preserve"><value>Eine Archivnummer kennzeichnet ein Papieroriginal: Ein Etikett mit der Nummer wird auf das Papier geklebt und beim Scannen wieder gelesen. So findest du das Papier im Ordner an seiner Nummer und das Dokument am Bildschirm. Ausgeschaltet zeigt sich davon nichts in der App.</value></data>
   <data name="Use archive numbers" xml:space="preserve"><value>Archivnummern verwenden</value></data>
   <data name="Turns everything on: the number on a document, labels and separator sheets, reading codes when a file is added, and scanning a label with the camera." xml:space="preserve"><value>Schaltet alles ein: die Nummer am Dokument, Etiketten und Trennblätter, das Lesen von Codes beim Hinzufügen und das Scannen eines Etiketts mit der Kamera.</value></data>
-  <data name="After saving, the tabs Labels and Separator sheets appear here." xml:space="preserve"><value>Nach dem Speichern erscheinen hier die Tabs Etiketten und Trennblätter.</value></data>
   <data name="Labels" xml:space="preserve"><value>Etiketten</value></data>
   <data name="Print separator sheets" xml:space="preserve"><value>Trennblätter drucken</value></data>
   <data name="Scan a label" xml:space="preserve"><value>Etikett scannen</value></data>
@@ -1472,4 +1470,27 @@
   <data name="Hello," xml:space="preserve"><value>Guten Tag,</value></data>
   <data name="attached are the documents:" xml:space="preserve"><value>anbei die Dokumente:</value></data>
   <data name="Kind regards" xml:space="preserve"><value>Viele Grüße</value></data>
+  <data name="Number range" xml:space="preserve"><value>Nummernkreis</value></data>
+  <data name="Number ranges" xml:space="preserve"><value>Nummernkreise</value></data>
+  <data name="New number range" xml:space="preserve"><value>Neuer Nummernkreis</value></data>
+  <data name="Edit number range" xml:space="preserve"><value>Nummernkreis bearbeiten</value></data>
+  <data name="System / Archive numbers / Edit" xml:space="preserve"><value>System / Archivnummern / Bearbeiten</value></data>
+  <data name="System / Archive numbers / New" xml:space="preserve"><value>System / Archivnummern / Neu</value></data>
+  <data name="Default range" xml:space="preserve"><value>Standard-Nummernkreis</value></data>
+  <data name="Chosen when a document gets a number, and meant when nobody says otherwise (older apps)." xml:space="preserve"><value>Ist vorgewählt, wenn ein Dokument eine Nummer bekommt, und gilt, wenn nichts anderes angegeben ist (ältere Apps).</value></data>
+  <data name="A label says RE00017 with the letters RE." xml:space="preserve"><value>Ein Etikett sagt RE00017 mit den Buchstaben RE.</value></data>
+  <data name="A label says RE00017 with the letters RE. New letters go into the {0} document(s) of this range; the labels on their papers keep the old ones and are not recognised anymore." xml:space="preserve"><value>Ein Etikett sagt RE00017 mit den Buchstaben RE. Neue Buchstaben gelten für alle {0} Dokument(e) dieses Nummernkreises; die Etiketten auf den Papieren behalten die alten und werden nicht mehr erkannt.</value></data>
+  <data name="Delete this number range? Labels that were printed for it are not recognised anymore." xml:space="preserve"><value>Diesen Nummernkreis löschen? Etiketten, die für ihn gedruckt wurden, werden nicht mehr erkannt.</value></data>
+  <data name="Number range saved." xml:space="preserve"><value>Nummernkreis gespeichert.</value></data>
+  <data name="Number range deleted." xml:space="preserve"><value>Nummernkreis gelöscht.</value></data>
+  <data name="Every number range has letters of its own and counts for itself: ASN 00017 and RE 00017 are two papers. One range is enough for a single row of folders; a second one keeps another row apart, such as the invoices or a club." xml:space="preserve"><value>Jeder Nummernkreis hat eigene Buchstaben und zählt für sich: ASN 00017 und RE 00017 sind zwei Papiere. Für eine Reihe von Ordnern genügt ein Nummernkreis; ein zweiter hält eine andere Reihe getrennt, etwa die Rechnungen oder einen Verein.</value></data>
+  <data name="Every number range counts for itself: the letters are on the sticker." xml:space="preserve"><value>Jeder Nummernkreis zählt für sich: Die Buchstaben stehen auf dem Etikett.</value></data>
+  <data name="After saving, the number ranges and the tabs Labels and Separator sheets appear here." xml:space="preserve"><value>Nach dem Speichern erscheinen hier die Nummernkreise und die Tabs Etiketten und Trennblätter.</value></data>
+  <data name="This number range does not exist anymore." xml:space="preserve"><value>Diesen Nummernkreis gibt es nicht mehr.</value></data>
+  <data name="Another number range has these letters already." xml:space="preserve"><value>Ein anderer Nummernkreis hat diese Buchstaben schon.</value></data>
+  <data name="Enter at most {0} characters." xml:space="preserve"><value>Höchstens {0} Zeichen eingeben.</value></data>
+  <data name="The separator sheets say {0}: that would be read as a number of this range." xml:space="preserve"><value>Die Trennblätter sagen {0}: Das würde als Nummer dieses Nummernkreises gelesen.</value></data>
+  <data name="The last number range cannot be deleted. Switch the archive numbers off instead." xml:space="preserve"><value>Der letzte Nummernkreis kann nicht gelöscht werden. Schalte stattdessen die Archivnummern aus.</value></data>
+  <data name="{0} document(s) have a number in this range: it cannot be deleted." xml:space="preserve"><value>{0} Dokument(e) haben eine Nummer in diesem Nummernkreis: Er kann nicht gelöscht werden.</value></data>
+  <data name="There is no number range with the letters {0}." xml:space="preserve"><value>Es gibt keinen Nummernkreis mit den Buchstaben {0}.</value></data>
 </root>

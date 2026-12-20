@@ -23,7 +23,7 @@ public enum StampCorner
 public static class PdfStamper
 {
     /// <summary>A copy of the PDF with the number in a corner of the first page.</summary>
-    public static byte[] Stamp(byte[] pdf, BarcodeOptions options, long number, StampCorner corner, BarcodeKind kind = BarcodeKind.Qr)
+    public static byte[] Stamp(byte[] pdf, BarcodeOptions options, ArchiveNumber number, StampCorner corner, BarcodeKind kind = BarcodeKind.Qr)
     {
         using var document = PdfDocument.Open(pdf);
         var builder = new PdfDocumentBuilder();
@@ -48,7 +48,7 @@ public static class PdfStamper
 
     private static void DrawStamp(
         PdfPageBuilder page, PdfDocumentBuilder.AddedFont font, UglyToad.PdfPig.Content.Page source,
-        BarcodeOptions options, long number, StampCorner corner, BarcodeKind kind)
+        BarcodeOptions options, ArchiveNumber number, StampCorner corner, BarcodeKind kind)
     {
         // the page is drawn on in its own, unrotated coordinates; a rotated page shows another corner at the top
         var bounds = source.MediaBox.Bounds;
@@ -68,8 +68,8 @@ public static class PdfStamper
         page.SetStrokeColor(120, 120, 120);
         page.DrawRectangle(new PdfPoint(x, y), boxWidth, boxHeight, 0.4, false);
 
-        var code = options.AsnText(number);
-        var text = options.AsnReadable(number);
+        var code = options.AsnText(number.Prefix, number.Number);
+        var text = options.AsnReadable(number.Prefix, number.Number);
         page.SetTextAndFillColor(0, 0, 0);
         if (kind == BarcodeKind.Qr)
         {

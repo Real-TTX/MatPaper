@@ -24,13 +24,15 @@ Authorization: Bearer mp_…
 
 ```json
 { "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "isAdmin": false, "canWrite": false, "keyName": "MatBill",
-  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail"],
-  "archiveNumbers": { "enabled": true, "format": "ASN 00000", "prefix": "ASN", "digits": 5 } }
+  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail", "number-ranges"],
+  "archiveNumbers": { "enabled": true, "format": "ASN 00000", "prefix": "ASN", "digits": 5,
+    "ranges": [ { "prefix": "ASN", "name": "", "digits": 5, "format": "ASN 00000" }, { "prefix": "RE", "name": "Rechnungen", "digits": 4, "format": "RE 0000" } ] } }
 ```
 
 `isAdmin` is true for an administrator (role `Admin`): the blocklist and the document types are theirs. `archiveNumbers` says whether the archive
 numbers of the paper originals are on (System → Archive numbers) and how a number is written on a label: `prefix`, a space, the number with leading
-zeros up to `digits` (`format` shows it with zeros). `features` says what this MatPaper can do through the API, so a program (ThixPaper) knows before
+zeros up to `digits` (`format` shows it with zeros). These are the ones of the default number range; `ranges` has every range, the default one first
+(section "Archive numbers"). `features` says what this MatPaper can do through the API, so a program (ThixPaper) knows before
 it asks; a client switches a function on only when its flag is there:
 
 | Flag | What it promises |
@@ -46,6 +48,7 @@ it asks; a client switches a function on only when its flag is there:
 | `names` | correspondents, tags, document types and projects with all their fields: `GET`, `POST`, `PATCH`, `DELETE` |
 | `share` | the public links of a document: `GET`/`POST /documents/{id}/share-links`, `DELETE /share-links/{id}` |
 | `upload-filing` | `title`, `storageLocation`, `isCommon` and `createNames` of an upload |
+| `number-ranges` | archive numbers count in number ranges: `archiveNumbers.ranges`, `archiveNumberPrefix` of a document, a change, a suggestion and `GET /archive-numbers/next` |
 
 - Only the header `Authorization: Bearer mp_…` counts. The cookie of a signed-in browser does **not** open the API (its endpoints take
   no anti-forgery token, so a page elsewhere must not be able to call them in someone's name).
@@ -124,7 +127,7 @@ GET /api/v1/documents?view=web&tag=Finanzamt&type=Rechnung&from=2025-01-01&to=20
       "project": null,
       "tags": [ { "id": 3, "name": "Finanzamt", "color": "#c0392b" } ],
       "review": "reviewed",
-      "archiveSerialNumber": 117,
+      "archiveSerialNumber": 117, "archiveNumberPrefix": "ASN", "archiveNumberText": "ASN 00117",
       "fileName": "stadtwerke-2025.pdf",
       "contentType": "application/pdf",
       "fileSize": 182231,
@@ -167,7 +170,7 @@ The same for `GET /documents`, `/documents/totals`, `/documents/export` and `/do
 | Parameter | Meaning |
 |---|---|
 | `view` | `web`: the lists as the browser shows them (below) – **what new clients send**; `api` (default, for older programs): everything the person may see |
-| `q` | full-text search over text and title (German stemming); a number is also looked up as an archive number |
+| `q` | full-text search over text and title (German stemming); a number is also looked up as an archive number (`17` in every number range, `RE 17` in this one) |
 | `correspondent` | by **name or id** (exact, case does not matter; a name wins, so a tag "2026" is the tag of that name); repeat it for several (commas separate too, unless the whole value is a name such as "Müller, Hans"); `none` = without one |
 | `type` | document type by id or name (`Rechnung`, `Angebot`) |
 | `tag` | tag by id or name; with `tagMatch=all` every tag must be there, else (`any`) one is enough |
@@ -312,7 +315,8 @@ Content-Type: application/json
 | `correspondent` | by name or id; `null` or `""` removes it; an unknown name is a `400` unless `createNames: true` makes it |
 | `type` | by name or id; `null` or `""` removes it; an unknown name is a `400` – with `createNames: true` an administrator makes it, anybody else gets a `403` (document types are the administrators', System → Document types) |
 | `project` | by name or id, one the person may see; never made; `null` removes it |
-| `archiveSerialNumber` | a whole number from 1, `null` removes it; a number another document has is a `409` |
+| `archiveSerialNumber` | a whole number from 1, `null` removes it; a number another document has in the same number range is a `409` |
+| `archiveNumberPrefix` | the number range of the number, by its letters (`RE`); an unknown one is a `400`. Without it a document that has a number stays in its range, a new number is in the default one. Sent alone it moves the number the document has |
 | `review` | `reviewed` confirms it (below), `pending` puts a confirmed or an ignored document back into the inbox, `ignored` waves a document of the inbox away |
 | `storageLocation` | with `review: reviewed`: the id of the location it is filed into (else the one it is meant for, else the default); without it, only while its file waits in the staging area: the location it is meant for (`null` removes that); anything else is a `400`, an unknown id too |
 | `filingMode` | with `review: reviewed`, for a file a storage search found: `keep` (default, it stays where it lies) or `refile` (it moves where the template of its location puts it); without `review: reviewed` a `400` |
@@ -370,7 +374,7 @@ GET /api/v1/documents/412/suggestions
 ```
 
 ```json
-{ "correspondents": ["Muster Energie GmbH"], "existingCorrespondent": { "id": 7, "name": "Stadtwerke Köln" }, "archiveSerialNumber": 117 }
+{ "correspondents": ["Muster Energie GmbH"], "existingCorrespondent": { "id": 7, "name": "Stadtwerke Köln" }, "archiveSerialNumber": 117, "archiveNumberPrefix": "ASN" }
 ```
 
 What the picker of the browser suggests, nothing is saved: `correspondents` are names for a correspondent that does not exist yet (from the
@@ -495,14 +499,20 @@ owner's: its owner or an administrator (`403` for everybody else who sees the do
 
 ## Archive numbers
 
-`/me` says whether they are on (`archiveNumbers.enabled`) and how they look. `GET /archive-numbers/next` gives the next free number, as the
-"Next free number" of the document page – one behind the highest number ever given (deleted documents included) and behind the labels printed:
+`/me` says whether they are on (`archiveNumbers.enabled`) and how they look. Every number counts in a **number range**, named by its letters: ASN 17
+and RE 17 are two papers. A document says its number (`archiveSerialNumber`), the letters (`archiveNumberPrefix`) and both as the label does
+(`archiveNumberText`); `sort=asn` goes range by range. `GET /archive-numbers/next?prefix=RE` gives the next free number of a range (without
+`prefix`: of the default one), as the "Next free number" of the document page – one behind the highest number ever given in it (deleted documents
+included) and behind its labels printed:
 
 ```json
-{ "number": 118, "text": "ASN 00118" }
+{ "number": 118, "text": "RE 0118", "prefix": "RE" }
 ```
 
-`409` (field `archiveNumbers`) while archive numbers are off. A number is set with `PATCH … {"archiveSerialNumber": 118}`.
+`409` (field `archiveNumbers`) while archive numbers are off. A number is set with
+`PATCH … {"archiveSerialNumber": 118, "archiveNumberPrefix": "RE"}`. A client that knows no ranges keeps working: it gets and gives numbers of the
+default range, and a document of another range stays there when it changes the number. The ranges themselves are changed in the browser (System →
+Archive numbers, an administrator).
 
 ## Mail (`features`: `mail`)
 

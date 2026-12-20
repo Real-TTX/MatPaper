@@ -947,8 +947,8 @@ public sealed class ImportRunner
 
     /// <summary>What the log says about the archive number of an imported document: the one it got, or why it did not get the one on its paper.</summary>
     private static string NumberNote(IngestResult result)
-        => result.RefusedNumber is long refused ? $" (archive number {refused} belongs to another document - filed without a number)"
-            : result.ArchiveSerialNumber is long number ? $" (archive number {number})"
+        => result.RefusedNumber is { } refused ? $" (archive number {refused} belongs to another document - filed without a number)"
+            : result.ArchiveNumber is { } number ? $" (archive number {number})"
             : string.Empty;
 
     private static string SanitizeFileName(string name)

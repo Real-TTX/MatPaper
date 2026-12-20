@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MatPaper.Data;
+using MatPaper.Services.Barcodes;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
@@ -30,6 +31,9 @@ public sealed class DocumentSidecar
 
     /// <summary>The number of the paper original (archive serial number); a number someone else holds is not taken over.</summary>
     public long? ArchiveSerialNumber { get; set; }
+
+    /// <summary>The letters of the number range the number counts in (RE); missing in a file from before there were several: the default range.</summary>
+    public string? ArchiveNumberPrefix { get; set; }
 
     public string? InvoiceNumber { get; set; }
     public bool IsEInvoice { get; set; }
@@ -84,12 +88,14 @@ public sealed class DocumentSidecarService
 {
     private readonly AppDbContext _db;
     private readonly DocumentStorageService _storage;
+    private readonly ArchiveNumberService _numbers;
     private readonly ILogger<DocumentSidecarService> _logger;
 
-    public DocumentSidecarService(AppDbContext db, DocumentStorageService storage, ILogger<DocumentSidecarService> logger)
+    public DocumentSidecarService(AppDbContext db, DocumentStorageService storage, ArchiveNumberService numbers, ILogger<DocumentSidecarService> logger)
     {
         _db = db;
         _storage = storage;
+        _numbers = numbers;
         _logger = logger;
     }
 
@@ -124,6 +130,7 @@ public sealed class DocumentSidecarService
             OriginalFileName = document.OriginalFileName,
             ContentHash = document.ContentHash,
             ArchiveSerialNumber = document.ArchiveSerialNumber,
+            ArchiveNumberPrefix = document.ArchiveNumberPrefix,
             InvoiceNumber = document.InvoiceNumber,
             IsEInvoice = document.IsEInvoice,
             NetAmount = document.NetAmount,
@@ -276,11 +283,13 @@ public sealed class DocumentSidecarService
         }
 
         // the number of the paper original comes along, unless another document has it by now
-        if (document.ArchiveSerialNumber is null && sidecar.ArchiveSerialNumber is long number and > 0
-            && !await _db.Documents.AsNoTracking().AnyAsync(
-                d => d.ArchiveSerialNumber == number && d.UpdateState != UpdateState.Deleted && d.Id != document.Id, ct).ConfigureAwait(false))
+        if (document.ArchiveSerialNumber is null && sidecar.ArchiveSerialNumber is long and > 0)
         {
-            document.ArchiveSerialNumber = number;
+            var number = new ArchiveNumber(_numbers.EnsureRange(sidecar.ArchiveNumberPrefix), sidecar.ArchiveSerialNumber.Value);
+            if (!await _db.Documents.AsNoTracking().Holding(number).AnyAsync(d => d.Id != document.Id, ct).ConfigureAwait(false))
+            {
+                document.SetArchiveNumber(number);
+            }
         }
 
         document.InvoiceNumber = sidecar.InvoiceNumber ?? document.InvoiceNumber;

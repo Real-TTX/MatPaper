@@ -211,16 +211,21 @@ node <MatDesign>/tools/matui-check.js src/MatPaper/wwwroot/matui   # exit code 0
 Paper originals get a number that finds them again in the folder (an *archive serial number*, ASN), as in Paperless.
 It is a feature that is **off until you switch it on**: *System → Archive numbers → General → Use archive numbers*.
 Switched off, nothing of it shows anywhere in the app and no file is searched for codes. The page has the tabs
-*General* (the letters in front of the number, its digits, a slower and more thorough search for small labels),
+*General* (the number ranges, a slower and more thorough search for small labels),
 *Labels* and *Separator sheets*.
 
-- **Archive number** — every document can have one, unique among the documents that are not deleted.
+- **Number ranges** — one range (`ASN`) is there from the start; more keep other rows of folders apart, such as `RE` for the invoices or
+  `KV` for a club. A range has letters (1 to 8, they are on the label and tell the ranges apart), a name and digits, and counts for itself:
+  ASN 00017 and RE 00017 are two papers. One of them is the default. A range with documents cannot be deleted; new letters go into all its
+  documents, but the labels on the papers keep the old ones. With a single range nothing of this shows elsewhere. A document remembers the
+  letters, not an id, and so does its metadata file (`archiveNumberPrefix`): letters nobody has set up yet become a range when such a file comes in.
+- **Archive number** — every document can have one, unique in its range among the documents that are not deleted.
   It is set on the document's page (a button gives the next free number, one reads it from the document, one
   scans the label with the camera), and is shown in the lists and the inbox, searchable (`ASN 17`, `asn17` or just
-  `17`), filterable (with / without a number, from – to) and sortable (up or down).
+  `17` for every range), filterable (with / without a number, by range, from – to) and sortable (up or down).
 - **Labels** (tab *Labels*): a PDF with sticker sheets (Avery L4731 / L7651 / L7160 / L7163, an own grid, or one
   label per page for a label printer), each with a QR code or Code 128 bar code of `ASN00017` and the number as
-  text. The numbers continue where the last sheet ended; a test print with frames on plain paper uses up no numbers.
+  text. The sheets are printed for one number range; its numbers continue where its last sheet ended; a test print with frames on plain paper uses up no numbers.
 - **Reading them**: every PDF and image that is added (upload, drop, camera, folder / mail / SMB import, also
   inside ZIP archives) is searched for codes. A label on the first sheet gives the document its number; a
   number that another document has is not given twice — the document is filed without it and the
@@ -234,11 +239,11 @@ Switched off, nothing of it shows anywhere in the app and no file is searched fo
   turned down is not offered again while it stays in view). The picture is read on the server by the same
   reader that reads uploaded files, so it works on every phone — also where the browser has no barcode
   detection (Safari) — and tries the picture at several sizes: small or slightly soft codes are read where a
-  plain reader gives up. A label may say `ASN00017`, `asn 17`, `ASN-17` or just `17`. Without a live camera
+  plain reader gives up. A label may say `ASN00017`, `asn 17`, `ASN-17` or just `17` (then the first range that has the number). Without a live camera
   (no HTTPS, no permission) a photo taken with the camera app does the same. A USB bar code scanner needs
   nothing: it types the code into the search field.
 - **In file names**: the placeholder `{Asn}` in the path template of a storage location (or of an export rule) becomes
-  `ASN00017` and nothing for a document without a number. Giving or taking away a number moves the file like any
+  `ASN00017` (the letters of the range) and nothing for a document without a number. Giving or taking away a number moves the file like any
   other change of the metadata (`{Asn} {Title}{Ext}`, `{Year}/{Asn} - {Title}{Ext}`).
 - **Stamp copy** (document page → *Print with archive number*): a copy of the PDF with the number as a
   code and as text in a corner, to print and file; the stored document is not touched.

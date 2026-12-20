@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
 using MatPaper.Configuration;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
@@ -12,8 +11,8 @@ using Microsoft.Net.Http.Headers;
 namespace MatPaper.Pages.System.ArchiveNumbers;
 
 /// <summary>
-/// The archive numbers (ASN) of the paper originals as a feature of its own: switched on or off here, with the way
-/// the number is written, the labels to stick on the papers and the separator sheets for a stack that is scanned in
+/// The archive numbers (ASN) of the paper originals as a feature of its own: switched on or off here, with the number
+/// ranges (each is a page of its own, <see cref="RangeModel"/>), the labels to stick on the papers and the separator sheets for a stack that is scanned in
 /// one go. While the feature is off nothing of it shows anywhere else in the app and no codes are read.
 /// </summary>
 public class IndexModel : PageModel
@@ -44,8 +43,6 @@ public class IndexModel : PageModel
     public class SetupModel
     {
         public bool Enabled { get; set; }
-        public string? AsnPrefix { get; set; }
-        public int AsnDigits { get; set; } = 5;
         public bool HighResolution { get; set; }
         public bool SplitAtSeparators { get; set; } = true;
         public string? SeparatorText { get; set; }
@@ -55,6 +52,9 @@ public class IndexModel : PageModel
     {
         /// <summary>The id of a sheet in the list, or "custom".</summary>
         public string Format { get; set; } = "avery-l4731";
+
+        /// <summary>The letters of the number range the labels are for (none: the default range).</summary>
+        public string? Range { get; set; }
 
         /// <summary>The first number on the sheets.</summary>
         public long Start { get; set; }
@@ -96,10 +96,13 @@ public class IndexModel : PageModel
     /// <summary>The feature as it is saved (the tabs Labels and Separator sheets exist only while it is on).</summary>
     public bool Enabled { get; private set; }
 
-    public long NextFree { get; private set; }
-    public long LastPrinted { get; private set; }
+    /// <summary>The number ranges, the default one first (at least one).</summary>
+    public IReadOnlyList<ArchiveNumberRangeUse> Ranges { get; private set; } = [];
+
+    /// <summary>The range the labels are printed for.</summary>
+    public ArchiveNumberRangeUse LabelRange => Ranges.FirstOrDefault(r => string.Equals(r.Range.Prefix, Input.Range, StringComparison.OrdinalIgnoreCase)) ?? Ranges[0];
+
     public string SeparatorText { get; private set; } = string.Empty;
-    public string ExampleText { get; private set; } = string.Empty;
 
     public IReadOnlyList<LabelFormat> Formats => LabelSheets.Formats;
 
@@ -116,38 +119,25 @@ public class IndexModel : PageModel
         Setup = new SetupModel
         {
             Enabled = barcodes.Enabled,
-            AsnPrefix = barcodes.AsnPrefix,
-            AsnDigits = barcodes.AsnDigits,
             HighResolution = barcodes.HighResolution,
             SplitAtSeparators = barcodes.SplitAtSeparators,
             SeparatorText = barcodes.SeparatorText
         };
-        Input.Start = NextFree;
+        Input.Start = LabelRange.NextFree;
     }
 
     /// <summary>Saves the settings. Switched off, only the switch is saved: the other values stay as they were.</summary>
     public async Task<IActionResult> OnPostSaveAsync(CancellationToken ct)
     {
-        var prefix = (Setup.AsnPrefix ?? string.Empty).Trim();
         var separatorText = (Setup.SeparatorText ?? string.Empty).Trim();
 
         if (Setup.Enabled)
         {
-            if (!Regex.IsMatch(prefix, "^[A-Za-z]{1,8}$"))
-            {
-                ModelState.AddModelError("Setup.AsnPrefix", _l["Use 1 to 8 letters."]);
-            }
-
-            if (Setup.AsnDigits is < 1 or > 12)
-            {
-                ModelState.AddModelError("Setup.AsnDigits", _l["Enter a number between 1 and 12."]);
-            }
-
             if (separatorText.Length is < 1 or > 32)
             {
                 ModelState.AddModelError("Setup.SeparatorText", _l["Enter 1 to 32 characters."]);
             }
-            else if (ModelState.IsValid && new BarcodeConfig { AsnPrefix = prefix }.ToOptions().ParseAsn(separatorText) is not null)
+            else if (_config.ResolveBarcodeOptions().ParseAsn(separatorText) is not null)
             {
                 ModelState.AddModelError("Setup.SeparatorText", _l["The separator text must differ from a label: it would be read as an archive number."]);
             }
@@ -162,7 +152,7 @@ public class IndexModel : PageModel
         // Validate + save a copy first; only touch the running app once the file is written.
         var updated = AppConfigLoader.Clone(_config);
         updated.Barcodes ??= new BarcodeConfig();
-        Apply(updated.Barcodes, prefix, separatorText);
+        Apply(updated.Barcodes, separatorText);
 
         try
         {
@@ -178,13 +168,13 @@ public class IndexModel : PageModel
         }
 
         _config.Barcodes ??= new BarcodeConfig();
-        Apply(_config.Barcodes, prefix, separatorText);
+        Apply(_config.Barcodes, separatorText);
 
         this.Notify(_l["Settings saved."].Value);
         return RedirectToPage();
     }
 
-    private void Apply(BarcodeConfig target, string prefix, string separatorText)
+    private void Apply(BarcodeConfig target, string separatorText)
     {
         target.Enabled = Setup.Enabled;
         if (!Setup.Enabled)
@@ -192,8 +182,6 @@ public class IndexModel : PageModel
             return;
         }
 
-        target.AsnPrefix = prefix;
-        target.AsnDigits = Setup.AsnDigits;
         target.HighResolution = Setup.HighResolution;
         target.SplitAtSeparators = Setup.SplitAtSeparators;
         target.SeparatorText = separatorText;
@@ -231,8 +219,9 @@ public class IndexModel : PageModel
             return Page();
         }
 
+        var prefix = LabelRange.Range.Prefix;
         var request = new LabelRequest(
-            format, Input.Start, Input.Count, ParseKind(Input.Kind), Input.ShowText, Input.Border,
+            format, prefix, Input.Start, Input.Count, ParseKind(Input.Kind), Input.ShowText, Input.Border,
             Math.Max(0, Input.Skip), Math.Clamp(Millimetres(Input.OffsetX, 0), -20, 20), Math.Clamp(Millimetres(Input.OffsetY, 0), -20, 20));
 
         byte[] pdf;
@@ -249,10 +238,10 @@ public class IndexModel : PageModel
         // a test print on plain paper uses up no numbers; real labels do - the next sheet goes on behind them
         if (!Input.Border)
         {
-            _numbers.NotePrinted(Input.Start + Input.Count - 1);
+            _numbers.NotePrinted(prefix, Input.Start + Input.Count - 1);
         }
 
-        return Inline(pdf, $"{options.AsnPrefix}-{Input.Start}-{Input.Start + Input.Count - 1}.pdf");
+        return Inline(pdf, $"{prefix}-{Input.Start}-{Input.Start + Input.Count - 1}.pdf");
     }
 
     /// <summary>Separator sheets as a PDF.</summary>
@@ -280,9 +269,7 @@ public class IndexModel : PageModel
         var options = _config.ResolveBarcodeOptions();
         Enabled = options.Enabled;
         SeparatorText = options.SeparatorText;
-        ExampleText = options.AsnReadable(1);
-        LastPrinted = _numbers.LastPrinted;
-        NextFree = await _numbers.NextFreeAsync(ct);
+        Ranges = await _numbers.ListAsync(ct);
     }
 
     /// <summary>The sheet that was asked for: one of the list, or the grid typed in (null when it makes no sense).</summary>

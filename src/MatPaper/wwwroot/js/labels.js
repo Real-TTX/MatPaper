@@ -16,7 +16,7 @@
     var nextLabel = document.querySelector("[data-labels-next]");
     var lastLabel = document.querySelector("[data-labels-last]");
     var example = document.querySelector("[data-labels-example]");
-    var range = form.querySelector("[data-labels-range]");   // only with several number ranges
+    var range = form.querySelector("[data-labels-range]");   // also with one range (the way to a second one is under it)
 
     function perPage() {
         var option = format.options[format.selectedIndex];

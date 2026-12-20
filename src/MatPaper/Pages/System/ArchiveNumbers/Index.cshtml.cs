@@ -112,8 +112,10 @@ public class IndexModel : PageModel
         new(_l["Barcode (Code 128)"].Value, nameof(BarcodeKind.Code128))
     };
 
-    public async Task OnGetAsync(CancellationToken ct)
+    /// <param name="range">The letters of the range the labels are for at first (back from a new range); none: the default range.</param>
+    public async Task OnGetAsync(string? range, CancellationToken ct)
     {
+        Input.Range = range;
         await FillAsync(ct);
         var barcodes = _config.Barcodes ?? new BarcodeConfig();
         Setup = new SetupModel

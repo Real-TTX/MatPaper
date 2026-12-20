@@ -374,4 +374,33 @@ public sealed class NumberRangeTests(PaperFactory site) : IClassFixture<PaperFac
         Assert.Equal(HttpStatusCode.Redirect, (await browser.PostAsync("/System/ArchiveNumbers/Range", Range("KV"))).StatusCode);
         Assert.Equal("Verein", Config.ResolveBarcodeOptions().FindRange("KV")?.Name);
     }
+
+    [DbFact]
+    public async Task The_labels_offer_a_new_range_and_choose_it_when_it_is_saved()
+    {
+        await StartAsync();
+        Config.Barcodes!.Ranges = [new()];
+        var browser = new Browser(site);
+        await browser.SignInAsync("/Account/Login", PaperFactory.AdminUser, PaperFactory.AdminPassword);
+
+        // one range: it shows all the same, with the way to a second one
+        var settings = await (await browser.GetAsync("/System/ArchiveNumbers")).Content.ReadAsStringAsync();
+        Assert.Contains("name=\"Input.Range\"", settings);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(settings, "<option value=\"ASN\""));
+        Assert.Contains("href=\"/System/ArchiveNumbers/Range?back=labels\"", settings);
+
+        var form = await (await browser.GetAsync("/System/ArchiveNumbers/Range?back=labels")).Content.ReadAsStringAsync();
+        Assert.Contains("href=\"/System/ArchiveNumbers#an-panel-labels\"", form);
+        var saved = await browser.PostAsync("/System/ArchiveNumbers/Range", new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = Browser.Antiforgery(form), ["Back"] = "labels",
+            ["Input.Name"] = "Verein", ["Input.Prefix"] = "KV", ["Input.Digits"] = "5", ["Input.IsDefault"] = "false",
+        });
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        Assert.Equal("/System/ArchiveNumbers?range=KV#an-panel-labels", saved.Headers.Location!.OriginalString);
+
+        var back = await (await browser.GetAsync("/System/ArchiveNumbers?range=KV")).Content.ReadAsStringAsync();
+        Assert.Matches("<option value=\"KV\"[^>]*selected", back);
+        Assert.Contains("data-labels-next>1<", back);
+    }
 }

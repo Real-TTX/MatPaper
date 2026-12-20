@@ -217,7 +217,7 @@ Switched off, nothing of it shows anywhere in the app and no file is searched fo
 - **Number ranges** — one range (`ASN`) is there from the start; more keep other rows of folders apart, such as `RE` for the invoices or
   `KV` for a club. A range has letters (1 to 8, they are on the label and tell the ranges apart), a name and digits, and counts for itself:
   ASN 00017 and RE 00017 are two papers. One of them is the default. A range with documents cannot be deleted; new letters go into all its
-  documents, but the labels on the papers keep the old ones. With a single range nothing of this shows elsewhere. A document remembers the
+  documents, but the labels on the papers keep the old ones. With a single range nothing of this shows elsewhere; only the tab *Labels* names it, with *Add another number range* under it (saved, it leads back to the labels with the new range chosen). A document remembers the
   letters, not an id, and so does its metadata file (`archiveNumberPrefix`): letters nobody has set up yet become a range when such a file comes in.
 - **Archive number** — every document can have one, unique in its range among the documents that are not deleted.
   It is set on the document's page (a button gives the next free number, one reads it from the document, one

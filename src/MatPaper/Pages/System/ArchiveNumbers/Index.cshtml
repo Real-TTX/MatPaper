@@ -159,18 +159,18 @@
                 <div class="mat-card">
                     <div class="mat-card__head"><h2 class="mat-card__title">@L["Create PDF"]</h2></div>
                     <div class="mat-card__body mat-stack">
-                        @if (Model.Ranges.Count > 1)
-                        {
-                            <div class="mat-field">
-                                <label class="mat-label" for="labels-range">@L["Number range"]</label>
-                                <select id="labels-range" name="Input.Range" class="mat-select" data-labels-range>
-                                    @foreach (var entry in Model.Ranges)
-                                    {
-                                        <option value="@entry.Range.Prefix" data-next="@entry.NextFree" data-last="@entry.LastPrinted" data-example="@entry.Range.Readable(1)" selected="@(entry == Model.LabelRange)">@entry.Range.Label</option>
-                                    }
-                                </select>
-                            </div>
-                        }
+                        @* The range always shows, with one range too: the link under it is how a second row of folders with a count of its own begins. *@
+                        <div class="mat-field">
+                            <label class="mat-label" for="labels-range">@L["Number range"]</label>
+                            <select id="labels-range" name="Input.Range" class="mat-select" data-labels-range>
+                                @foreach (var entry in Model.Ranges)
+                                {
+                                    <option value="@entry.Range.Prefix" data-next="@entry.NextFree" data-last="@entry.LastPrinted" data-example="@entry.Range.Readable(1)" selected="@(entry == Model.LabelRange)">@entry.Range.Label</option>
+                                }
+                            </select>
+                            <span class="mat-hint">@(Model.Ranges.Count > 1 ? L["Every number range counts for itself."] : L["Labels for another row of folders with a count of its own, such as the invoices, need a number range of their own."])
+                                <a href="/System/ArchiveNumbers/Range?back=labels" data-new-range>@L["Add another number range"]</a></span>
+                        </div>
 
                         <div class="mat-field">
                             <label class="mat-label" for="labels-format">@L["Sticker sheet"]</label>

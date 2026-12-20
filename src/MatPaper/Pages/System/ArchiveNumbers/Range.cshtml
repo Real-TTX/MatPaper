@@ -8,6 +8,7 @@
 
 <form method="post" class="mat-form" novalidate>
     <input type="hidden" asp-for="Prefix" />
+    <input type="hidden" asp-for="Back" />
     <partial name="_ValidationSummary" />
 
     <div class="mat-card">
@@ -31,7 +32,7 @@
 
     <mp-button-row>
         <mp-button variant="primary" icon="save">@L["Save"]</mp-button>
-        <mp-button variant="secondary" href="/System/ArchiveNumbers" icon="back">@L["Back"]</mp-button>
+        <mp-button variant="secondary" href="@Model.BackUrl" icon="back">@L["Back"]</mp-button>
         @if (Model.IsEdit)
         {
             <mp-button-spacer />

@@ -1473,6 +1473,9 @@
   <data name="Number range" xml:space="preserve"><value>Nummernkreis</value></data>
   <data name="Number ranges" xml:space="preserve"><value>Nummernkreise</value></data>
   <data name="New number range" xml:space="preserve"><value>Neuer Nummernkreis</value></data>
+  <data name="Every number range counts for itself." xml:space="preserve"><value>Jeder Nummernkreis zählt für sich.</value></data>
+  <data name="Labels for another row of folders with a count of its own, such as the invoices, need a number range of their own." xml:space="preserve"><value>Etiketten für eine weitere Reihe Ordner mit eigener Zählung, etwa die Rechnungen, brauchen einen eigenen Nummernkreis.</value></data>
+  <data name="Add another number range" xml:space="preserve"><value>Weiteren Nummernkreis anlegen</value></data>
   <data name="Edit number range" xml:space="preserve"><value>Nummernkreis bearbeiten</value></data>
   <data name="System / Archive numbers / Edit" xml:space="preserve"><value>System / Archivnummern / Bearbeiten</value></data>
   <data name="System / Archive numbers / New" xml:space="preserve"><value>System / Archivnummern / Neu</value></data>

@@ -17,6 +17,17 @@ public class RangeModel(ArchiveNumberService numbers, AppConfig config, IStringL
     [BindProperty]
     public InputModel Input { get; set; } = new();
 
+    /// <summary>"labels": opened from the tab Labels – saving and Back go there, the new range chosen.</summary>
+    [BindProperty(SupportsGet = true)]
+    public string? Back { get; set; }
+
+    public bool BackToLabels => string.Equals(Back, "labels", StringComparison.Ordinal);
+
+    /// <summary>Where Back leads.</summary>
+    public string BackUrl => BackToLabels ? "/System/ArchiveNumbers#" + LabelsPanel : "/System/ArchiveNumbers";
+
+    private const string LabelsPanel = "an-panel-labels";
+
     public bool IsEdit => !string.IsNullOrWhiteSpace(Prefix);
 
     /// <summary>It is the default range already (a switch that can only be turned on is not shown then).</summary>
@@ -56,18 +67,21 @@ public class RangeModel(ArchiveNumberService numbers, AppConfig config, IStringL
         }
 
         var refusal = await numbers.SaveRangeAsync(IsEdit ? Prefix : null, new ArchiveNumberRangeInput(Input.Prefix, Input.Name, Input.Digits, Input.IsDefault), ct);
-        return await AnswerAsync(refusal, "Number range saved.", ct);
+        return await AnswerAsync(refusal, "Number range saved.", Input.Prefix?.Trim(), ct);
     }
 
     public async Task<IActionResult> OnPostDeleteAsync(CancellationToken ct)
-        => await AnswerAsync(IsEdit ? await numbers.DeleteRangeAsync(Prefix!, ct) : null, "Number range deleted.", ct);
+        => await AnswerAsync(IsEdit ? await numbers.DeleteRangeAsync(Prefix!, ct) : null, "Number range deleted.", null, ct);
 
-    private async Task<IActionResult> AnswerAsync(ArchiveNumberRangeRefusal? refusal, string done, CancellationToken ct)
+    /// <param name="chosen">The range the tab Labels chooses afterwards (when opened from there).</param>
+    private async Task<IActionResult> AnswerAsync(ArchiveNumberRangeRefusal? refusal, string done, string? chosen, CancellationToken ct)
     {
         if (refusal is null)
         {
             this.Notify(l[done].Value);
-            return RedirectToPage("Index");
+            return BackToLabels
+                ? RedirectToPage("Index", null, new { range = chosen }, LabelsPanel)
+                : RedirectToPage("Index");
         }
 
         ModelState.AddModelError(refusal.Field.Length == 0 ? string.Empty : "Input." + refusal.Field, refusal.Message);

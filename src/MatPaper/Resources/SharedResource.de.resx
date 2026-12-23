@@ -1496,4 +1496,39 @@
   <data name="The last number range cannot be deleted. Switch the archive numbers off instead." xml:space="preserve"><value>Der letzte Nummernkreis kann nicht gelöscht werden. Schalte stattdessen die Archivnummern aus.</value></data>
   <data name="{0} document(s) have a number in this range: it cannot be deleted." xml:space="preserve"><value>{0} Dokument(e) haben eine Nummer in diesem Nummernkreis: Er kann nicht gelöscht werden.</value></data>
   <data name="There is no number range with the letters {0}." xml:space="preserve"><value>Es gibt keinen Nummernkreis mit den Buchstaben {0}.</value></data>
+  <data name="Recipients" xml:space="preserve"><value>Empfänger</value></data>
+  <data name="Recipient" xml:space="preserve"><value>Empfänger</value></data>
+  <data name="{0} recipient" xml:space="preserve"><value>{0} Empfänger</value></data>
+  <data name="{0} recipients" xml:space="preserve"><value>{0} Empfänger</value></data>
+  <data name="New recipient" xml:space="preserve"><value>Neuer Empfänger</value></data>
+  <data name="No recipients yet." xml:space="preserve"><value>Noch keine Empfänger.</value></data>
+  <data name="No recipients match your criteria." xml:space="preserve"><value>Keine Empfänger entsprechen den Kriterien.</value></data>
+  <data name="Name, address or notes" xml:space="preserve"><value>Name, Adresse oder Notizen</value></data>
+  <data name="Company" xml:space="preserve"><value>Firma</value></data>
+  <data name="Person" xml:space="preserve"><value>Person</value></data>
+  <data name="One document in the archive has no recipient." xml:space="preserve"><value>Ein Dokument im Archiv hat keinen Empfänger.</value></data>
+  <data name="{0} documents in the archive have no recipient." xml:space="preserve"><value>{0} Dokumente im Archiv haben keinen Empfänger.</value></data>
+  <data name="Assign" xml:space="preserve"><value>Zuordnen</value></data>
+  <data name="{0} documents are being checked." xml:space="preserve"><value>{0} Dokumente werden geprüft.</value></data>
+  <data name="Recognition" xml:space="preserve"><value>Erkennung</value></data>
+  <data name="e.g. Firma A GmbH" xml:space="preserve"><value>z. B. Firma A GmbH</value></data>
+  <data name="Street, ZIP and town on lines of their own." xml:space="preserve"><value>Straße, PLZ und Ort je in einer eigenen Zeile.</value></data>
+  <data name="Other names" xml:space="preserve"><value>Weitere Namen</value></data>
+  <data name="One per line, e.g. Familie Mustermann." xml:space="preserve"><value>Einer je Zeile, z. B. Familie Mustermann.</value></data>
+  <data name="VAT IDs" xml:space="preserve"><value>USt-IdNrn.</value></data>
+  <data name="One per line, e.g. DE123456789." xml:space="preserve"><value>Eine je Zeile, z. B. DE123456789.</value></data>
+  <data name="Tax numbers" xml:space="preserve"><value>Steuernummern</value></data>
+  <data name="One per line, e.g. 12/345/67890." xml:space="preserve"><value>Eine je Zeile, z. B. 12/345/67890.</value></data>
+  <data name="IBANs" xml:space="preserve"><value>IBANs</value></data>
+  <data name="Own accounts, one per line." xml:space="preserve"><value>Eigene Konten, eines je Zeile.</value></data>
+  <data name="Customer numbers" xml:space="preserve"><value>Kundennummern</value></data>
+  <data name="Customer, contract and member numbers, one per line." xml:space="preserve"><value>Kunden-, Vertrags- und Mitgliedsnummern, eine je Zeile.</value></data>
+  <data name="Mail addresses" xml:space="preserve"><value>E-Mail-Adressen</value></data>
+  <data name="One per line; @firma-a.de stands for the whole domain." xml:space="preserve"><value>Eine je Zeile; @firma-a.de steht für die ganze Domain.</value></data>
+  <data name="New documents of this recipient get these when the field is still empty." xml:space="preserve"><value>Neue Dokumente dieses Empfängers bekommen diese Werte, wenn das Feld noch leer ist.</value></data>
+  <data name="Delete this recipient? This cannot be undone." xml:space="preserve"><value>Diesen Empfänger löschen? Das kann nicht rückgängig gemacht werden.</value></data>
+  <data name="A recipient with that name already exists." xml:space="preserve"><value>Ein Empfänger mit diesem Namen existiert bereits.</value></data>
+  <data name="{0} already belongs to {1}." xml:space="preserve"><value>{0} gehört schon zu {1}.</value></data>
+  <data name="The text is too long." xml:space="preserve"><value>Der Text ist zu lang.</value></data>
+  <data name="Recipients are managed by administrators." xml:space="preserve"><value>Empfänger werden von Administratoren verwaltet.</value></data>
 </root>

@@ -16,6 +16,7 @@ scissors
 printer
 share-2
 contact-round
+building
 folder-kanban
 shapes
 

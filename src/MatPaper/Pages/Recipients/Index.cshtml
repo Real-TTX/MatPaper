@@ -1,0 +1,75 @@
+@page "/Recipients"
+@model MatPaper.Pages.Recipients.IndexModel
+@using MatPaper.Data
+@{
+    ViewData["Breadcrumb"] = L["Recipients"].Value;
+}
+
+<div class="mat-list">
+    <mp-toolbar id="recipients" label='@L["Recipients"]' count="Model.TotalCount" singular="{0} recipient" plural="{0} recipients">
+        <mp-toolbar-search name="Search" value="@Model.Search" placeholder='@L["Name, address or notes"]' />
+        <mp-toolbar-sort value="@Model.Sort">
+            <option value="name_asc">@L["Name (A–Z)"]</option>
+            <option value="name_desc">@L["Name (Z–A)"]</option>
+        </mp-toolbar-sort>
+    </mp-toolbar>
+
+    <partial name="_FilterChips" model="Model.Filters" />
+
+    <mp-table item-count="Model.Rows.Count" empty-text='@(Model.AnyRecipient ? L["No recipients match your criteria."] : L["No recipients yet."])' caption='@L["Recipients"]'>
+        <thead>
+            <tr>
+                <th scope="col">@L["Name"]</th>
+                <th scope="col" class="mat-hide-sm">@L["Kind"]</th>
+                <th scope="col" class="mat-num">@L["Documents"]</th>
+                <th scope="col">@L["Last document"]</th>
+                <th scope="col"><span class="mat-sr-only">@L["Actions"]</span></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var r in Model.Rows)
+            {
+                <tr data-row-href="@(Model.CanEdit ? $"/Recipients/Edit?id={r.Id}" : $"/Documents?RecipientIds={r.Id}")">
+                    <td><div class="mat-table__name"><a href="/Documents?RecipientIds=@r.Id" data-tip='@L["Show documents"]'>@r.Name</a></div></td>
+                    <td class="mat-hide-sm">@(r.Kind == RecipientKind.Person ? L["Person"] : L["Company"])</td>
+                    <td class="mat-num"><a href="/Documents?RecipientIds=@r.Id">@Fmt.Count(r.Count)</a></td>
+                    <td>
+                        @if (r.Latest is { } latest)
+                        {
+                            <div class="mat-table__name"><span><a href="/Documents/Edit?id=@latest.Id">@latest.Title</a><small>@Fmt.Date(latest.Date)</small></span></div>
+                        }
+                        else
+                        {
+                            <span class="mat-muted">—</span>
+                        }
+                    </td>
+                    <td class="mat-table__cell-actions">
+                        <div class="mat-table__actions">
+                            <mp-icon-button icon="file-text" label='@L["Documents"]' href='@($"/Documents?RecipientIds={r.Id}")' />
+                            @if (Model.CanEdit)
+                            {
+                                <mp-icon-button icon="edit" label='@L["Edit"]' href='@($"/Recipients/Edit?id={r.Id}")' />
+                            }
+                        </div>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </mp-table>
+
+    <mp-pager current-page="Model.PageNumber" total-pages="Model.TotalPages" total="Model.TotalCount" row-count="Model.Rows.Count" />
+
+    @if (Model.CanEdit)
+    {
+        @if (Model.Unassigned > 0)
+        {
+            <form method="post" asp-page-handler="Assign" class="mat-actions">
+                <span class="mat-muted">@(Model.Unassigned == 1 ? L["One document in the archive has no recipient."] : L["{0} documents in the archive have no recipient.", Fmt.Count(Model.Unassigned)])</span>
+                <mp-button variant="secondary" icon="sparkles">@L["Assign"]</mp-button>
+            </form>
+        }
+        <div class="mat-actions">
+            <mp-button variant="primary" href="/Recipients/Edit" icon="plus">@L["New recipient"]</mp-button>
+        </div>
+    }
+</div>

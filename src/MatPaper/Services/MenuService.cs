@@ -50,6 +50,7 @@ public sealed class MenuService(CurrentUser user, InboxService inbox, IStringLoc
         new(l["Organise"].Value,
         [
             new(l["Correspondents"].Value, "/Correspondents", "contact-round"),
+            new(l["Recipients"].Value, "/Recipients", "building"),
             new(l["Tags"].Value, "/Tags", "tag"),
             new(l["Projects"].Value, "/Projects", "folder-kanban"),
         ]),

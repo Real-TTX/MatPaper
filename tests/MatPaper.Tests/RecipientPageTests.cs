@@ -153,6 +153,8 @@ public sealed class RecipientPageTests(PaperFactory site) : IClassFixture<PaperF
         Assert.Contains("Familie Mustermann", seen);
         Assert.DoesNotContain("/Recipients/Edit", seen);
         Assert.DoesNotContain("handler=Assign", seen);
+        Assert.DoesNotContain("href=\"/Recipients\"", await PageAsync(alice, "/Documents"));   // it belongs to the administration
+        Assert.Contains("href=\"/Recipients\"", await PageAsync(browser, "/System"));
         Assert.DoesNotContain("Neueste Post", seen);   // the administrator's own document
         await DbAsync(db => db.Recipients.Where(r => r.Id == family).ExecuteUpdateAsync(s => s.SetProperty(r => r.Notes, "Kündigung droht")));
         Assert.Contains("/Recipients/Edit?id=" + family, await PageAsync(browser, "/Recipients?Search=droht"));

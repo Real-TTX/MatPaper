@@ -261,7 +261,7 @@ A small label (under 15 mm) is read reliably when the paper is scanned at 300 dp
 A **recipient** is one of the companies or persons this archive is for; the *correspondent* of a document is the other side. Several of them share one
 MatPaper: two companies and the household, each with its own tags, filter, sums and folders.
 
-Administrators set them up under *Recipients* in the menu (everybody else sees the list):
+Administrators set them up under *Administration → Recipients*; everybody finds the documents of one by the filter of the document list:
 
 - **General**: name, company or person, address (street, ZIP and town on lines of their own), notes.
 - **Recognition**: other names, VAT IDs, tax numbers, IBANs, customer numbers and mail addresses, one per line. A mail entry is a whole

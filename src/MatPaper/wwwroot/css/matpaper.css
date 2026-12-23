@@ -184,6 +184,8 @@ dialog.mp-viewer { width: 100%; height: 100%; max-width: none; max-height: none;
 .mp-inbox-bulk .mat-bulk { border: 1px solid var(--mat-accent); background: var(--mat-surface); color: var(--mat-text); }
 .mp-inbox-bulk .mat-bulk .mat-check__text { font-weight: 600; color: var(--mat-accent-text); }
 .mp-inbox-bulk .mat-bulk__actions { margin-left: auto; }
+/* While something is ticked a toast stands above the selection bar, not on its buttons (on a phone toasts stand at the top anyway). */
+@media (min-width: 768px) { body:has([data-bulk-bar]:not([hidden])) .mat-toasts { bottom: calc(5.5rem + var(--mat-safe-bottom)); } }
 .mp-inbox-list { display: flex; flex-direction: column; gap: var(--mat-space-4); min-width: 0; }
 .mp-inbox-item { transition: border-color var(--mat-dur) var(--mat-ease), background var(--mat-dur) var(--mat-ease); }
 .mp-inbox-item:focus-within { border-color: var(--mat-accent); }

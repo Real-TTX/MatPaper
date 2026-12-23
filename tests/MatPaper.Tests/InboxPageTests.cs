@@ -167,6 +167,72 @@ public sealed class InboxPageTests(PaperFactory site) : IClassFixture<PaperFacto
     }
 
     [DbFact]
+    public async Task What_was_recognised_while_the_page_was_open_stays_where_the_person_left_the_field_alone()
+    {
+        var s = await SeedAsync();
+        var admin = await SignInAsync(PaperFactory.AdminUser, PaperFactory.AdminPassword);
+
+        foreach (var onItsPage in new[] { false, true })
+        {
+            var title = onItsPage ? "Scan0007" : "Scan0008";
+            var id = onItsPage ? await StagedAsync(s.Admin, title, _ => { }) : await DocAsync(s.Admin, title);
+            var editor = $"/Documents/Edit?id={id}&returnUrl=%2FInbox%3FSort%3Dtitle";
+            var page = await PageAsync(admin, onItsPage ? editor : "/Inbox");
+            var seen = Seen(onItsPage ? page : Card(page, id));
+
+            // meanwhile, in the background
+            await ChangeAsync(id, d =>
+            {
+                (d.Title, d.RecipientId, d.CorrespondentId, d.DocumentDate) = ("Rechnung 4711", s.Household, s.Phone, new DateTime(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc));
+                d.DocumentTags.Add(Stamp(new DocumentTag { TagId = s.Insurance }));
+                Notes(d,
+                    (RecognitionField.Title, new() { Source = RecognitionSource.Text }),
+                    (RecognitionField.Recipient, new() { Source = RecognitionSource.Text, Kind = ReasonKind.Address }),
+                    (RecognitionField.Correspondent, new() { Source = RecognitionSource.Text, Kind = ReasonKind.Name }),
+                    (RecognitionField.Date, new() { Source = RecognitionSource.Text, Kind = ReasonKind.Label }),
+                    (RecognitionField.Tag(s.Insurance), new() { Source = RecognitionSource.Preset, RecipientId = s.Household }));
+            });
+
+            // the person entered a date and a tag, and takes the document over with the rest as it was drawn
+            if (onItsPage)
+            {
+                var form = Edit(id, title, s.Location, page);
+                (form["Seen"], form["Input.HasRecipient"], form["Input.DocumentDate"], form["SelectedTagIds"]) = (seen, "true", "2026-11-05", $"{s.Tax}");
+                Assert.Equal(HttpStatusCode.Redirect, (await admin.PostAsync("/Documents/Edit?handler=SaveConfirm", form)).StatusCode);
+            }
+            else
+            {
+                await FetchAsync(admin, "/Inbox?handler=Confirm", Row(id, title, ("seen", seen), ("documentDate", "2026-11-05"), ("TagIds", s.Tax)));
+            }
+
+            var document = await StateAsync(id);
+            var notes = RecognitionNotes.Of(document);
+            Assert.Equal((ReviewState.Reviewed, "Rechnung 4711", s.Household, s.Phone), (document.ReviewState, document.Title, document.RecipientId, document.CorrespondentId));
+            Assert.Equal((new DateTime(2026, 11, 5), RecognitionSource.User), (document.DocumentDate!.Value.Date, notes[RecognitionField.Date]!.Source));
+            Assert.Equal([s.Insurance, s.Tax], document.DocumentTags.Select(t => t.TagId).Order());
+
+            // nobody has seen these: they are not confirmed, and so teach nothing
+            Assert.All([RecognitionField.Title, RecognitionField.Recipient, RecognitionField.Correspondent, RecognitionField.Tag(s.Insurance)], f => Assert.False(notes[f]!.Confirmed, f));
+        }
+    }
+
+    [DbFact]
+    public async Task The_status_tells_a_changed_document_by_its_version()
+    {
+        var s = await SeedAsync();
+        var id = await DocAsync(s.Admin, "Wartet auf MatAi");
+        var admin = await SignInAsync(PaperFactory.AdminUser, PaperFactory.AdminPassword);
+        async Task<JsonElement> StatusAsync() => JsonDocument.Parse(await PageAsync(admin, $"/Inbox?handler=Status&ids={id}")).RootElement[0];
+
+        var before = await StatusAsync();
+        Assert.Contains($"data-version=\"{before.GetProperty("version").GetString()}\"", Card(await PageAsync(admin, "/Inbox"), id));
+        Assert.False(before.GetProperty("busy").GetBoolean());
+
+        await ChangeAsync(id, d => (d.CorrespondentId, d.UpdateDate) = (s.Phone, d.UpdateDate.AddSeconds(1)));
+        Assert.NotEqual(before.GetProperty("version").GetString(), (await StatusAsync()).GetProperty("version").GetString());
+    }
+
+    [DbFact]
     public async Task Another_recipient_takes_the_presets_of_the_one_before_with_it()
     {
         var s = await SeedAsync();
@@ -481,6 +547,17 @@ public sealed class InboxPageTests(PaperFactory site) : IClassFixture<PaperFacto
         await db.SaveChangesAsync();
         return document.Id;
     }
+
+    private async Task ChangeAsync(long id, Action<Document> change)
+    {
+        using var scope = site.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        change(await db.Documents.Include(d => d.DocumentTags).SingleAsync(d => d.Id == id));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>What the form says it showed (the page is decoded already, so the value ends with the brace of the JSON).</summary>
+    private static string Seen(string html) => Regex.Match(html, "(?i)name=\"seen\"[^{]*(?<json>\\{.*?\\})\"").Groups["json"].Value;
 
     private async Task<Document> StateAsync(long id)
     {

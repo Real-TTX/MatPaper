@@ -1496,4 +1496,42 @@
   <data name="The last number range cannot be deleted. Switch the archive numbers off instead." xml:space="preserve"><value>Der letzte Nummernkreis kann nicht gelöscht werden. Schalte stattdessen die Archivnummern aus.</value></data>
   <data name="{0} document(s) have a number in this range: it cannot be deleted." xml:space="preserve"><value>{0} Dokument(e) haben eine Nummer in diesem Nummernkreis: Er kann nicht gelöscht werden.</value></data>
   <data name="There is no number range with the letters {0}." xml:space="preserve"><value>Es gibt keinen Nummernkreis mit den Buchstaben {0}.</value></data>
+  <data name="Suggestions by MatAi" xml:space="preserve"><value>Vorschläge von MatAi</value></data>
+  <data name="When on, MatPaper sends the text of new documents to {0}." xml:space="preserve"><value>Eingeschaltet sendet MatPaper den Text neuer Dokumente an {0}.</value></data>
+  <data name="What is sent?" xml:space="preserve"><value>Was wird gesendet?</value></data>
+  <data name="Sent: the text of a document (at most {0} characters) and the names of recipients, types, tags, projects and matching correspondents." xml:space="preserve"><value>Gesendet: der Text eines Dokuments (höchstens {0} Zeichen) und die Namen von Empfängern, Typen, Schlagwörtern, Projekten und passenden Korrespondenten.</value></data>
+  <data name="Not sent: the file, pictures, e-invoices and documents that are recognised completely." xml:space="preserve"><value>Nicht gesendet: die Datei, Bilder, E-Rechnungen und vollständig erkannte Dokumente.</value></data>
+  <data name="This applies to the new documents of all users." xml:space="preserve"><value>Das gilt für die neuen Dokumente aller Benutzer.</value></data>
+  <data name="MatAi passes the text on to the provider set up there, possibly outside the EU." xml:space="preserve"><value>MatAi gibt den Text an den dort eingerichteten Anbieter weiter, möglicherweise außerhalb der EU.</value></data>
+  <data name="To keep it in the house, send the tag &quot;documents&quot; to a model of your own in MatAi." xml:space="preserve"><value>Soll er im Haus bleiben, leite in MatAi das Tag „documents“ an ein eigenes Modell.</value></data>
+  <data name="Model" xml:space="preserve"><value>Modell</value></data>
+  <data name="In MatAi under Clients." xml:space="preserve"><value>In MatAi unter „Clients“.</value></data>
+  <data name="Test the connection to choose from a list." xml:space="preserve"><value>Teste die Verbindung, um aus einer Liste zu wählen.</value></data>
+  <data name="Asked today" xml:space="preserve"><value>Heute gefragt</value></data>
+  <data name="{0} of {1} documents" xml:space="preserve"><value>{0} von {1} Dokumenten</value></data>
+  <data name="Last error" xml:space="preserve"><value>Letzter Fehler</value></data>
+  <data name="Next try: {0}." xml:space="preserve"><value>Nächster Versuch: {0}.</value></data>
+  <data name="Save and test connection" xml:space="preserve"><value>Speichern und Verbindung testen</value></data>
+  <data name="Disconnect MatPaper from MatAi? The saved key is deleted." xml:space="preserve"><value>MatPaper von MatAi trennen? Der gespeicherte Schlüssel wird gelöscht.</value></data>
+  <data name="MatPaper is no longer connected with MatAi." xml:space="preserve"><value>MatPaper ist nicht mehr mit MatAi verbunden.</value></data>
+  <data name="Saved. MatAi answers." xml:space="preserve"><value>Gespeichert. MatAi antwortet.</value></data>
+  <data name="Saved, but there was no answer: {0}" xml:space="preserve"><value>Gespeichert, aber es kam keine Antwort: {0}</value></data>
+  <data name="Enter the address and the key of MatAi first." xml:space="preserve"><value>Gib zuerst Adresse und Schlüssel von MatAi ein.</value></data>
+  <data name="Enter the address of MatAi, e.g. https://ai.example.com/v1." xml:space="preserve"><value>Gib die Adresse von MatAi ein, z. B. https://ai.example.com/v1.</value></data>
+  <data name="Enter the key for this address." xml:space="preserve"><value>Gib den Schlüssel für diese Adresse ein.</value></data>
+  <data name="This is not a key." xml:space="preserve"><value>Das ist kein Schlüssel.</value></data>
+  <data name="The saved key can no longer be read. Enter it again." xml:space="preserve"><value>Der gespeicherte Schlüssel ist nicht mehr lesbar. Gib ihn neu ein.</value></data>
+  <data name="This address is not encrypted. Use https." xml:space="preserve"><value>Diese Adresse ist nicht verschlüsselt. Nimm https.</value></data>
+  <data name="The settings could not be saved: {0} is not writable." xml:space="preserve"><value>Die Einstellungen konnten nicht gespeichert werden: {0} ist nicht beschreibbar.</value></data>
+  <data name="The key is refused. Enter a new one." xml:space="preserve"><value>Der Schlüssel wird abgelehnt. Gib einen neuen ein.</value></data>
+  <data name="This key may not use the model. Choose another one." xml:space="preserve"><value>Dieser Schlüssel darf das Modell nicht nutzen. Wähle ein anderes.</value></data>
+  <data name="The address or the model does not exist there." xml:space="preserve"><value>Die Adresse oder das Modell gibt es dort nicht.</value></data>
+  <data name="This model has no provider in MatAi yet." xml:space="preserve"><value>Für dieses Modell ist in MatAi noch kein Anbieter eingerichtet.</value></data>
+  <data name="The budget of the key is used up." xml:space="preserve"><value>Das Budget des Schlüssels ist aufgebraucht.</value></data>
+  <data name="Too many questions at once." xml:space="preserve"><value>Zu viele Anfragen auf einmal.</value></data>
+  <data name="The answer took too long." xml:space="preserve"><value>Die Antwort hat zu lange gedauert.</value></data>
+  <data name="The text is too long for this model." xml:space="preserve"><value>Der Text ist zu lang für dieses Modell.</value></data>
+  <data name="The model gave no usable answer. Choose another one." xml:space="preserve"><value>Das Modell gab keine brauchbare Antwort. Wähle ein anderes.</value></data>
+  <data name="The question was refused." xml:space="preserve"><value>Die Anfrage wurde abgelehnt.</value></data>
+  <data name="The server cannot be reached." xml:space="preserve"><value>Der Server ist nicht erreichbar.</value></data>
 </root>

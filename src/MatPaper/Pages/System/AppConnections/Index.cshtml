@@ -1,12 +1,17 @@
 @page "/System/AppConnections"
 @using MatPlatform
 @using MatPaper.Services
+@using MatPaper.Services.Ai
 @model MatPaper.Pages.System.AppConnections.IndexModel
 @{
     ViewData["Breadcrumb"] = "System / App connections";
     ViewData["PageSub"] = L["What MatPaper uses of other apps and adds to a home screen"].Value;
     ViewData["Width"] = "narrow";
     var s = Model.Status;
+    var ai = Model.AiConnection;
+    var fromVariables = ai.Source == AiConnectionSource.Variables;
+    var problem = Model.AiStatus.Problem;
+    var pausedUntil = Model.AiStatus.PausedUntilUtc;
 }
 
 <div class="mat-stack">
@@ -15,6 +20,7 @@
 
     @* MatCloud (MatDesign docs/CLOUD.md section 4): mail and backups through one account *@
     <form method="post" class="mat-form" novalidate>
+        @{ ViewData["SummaryPrefix"] = "Server"; }
         <partial name="_ValidationSummary" />
         <div class="mat-card">
             <div class="mat-card__head"><h2 class="mat-card__title">MatCloud</h2></div>
@@ -90,7 +96,106 @@
         </div>
     </form>
 
+    @* MatAi: what the recognition left open. The key only ever comes in, the page never shows it *@
+    <form method="post" class="mat-form" id="matai" asp-page-handler="Ai" novalidate>
+        @{ ViewData["SummaryPrefix"] = "Ai"; }
+        <partial name="_ValidationSummary" />
+        <div class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">MatAi</h2></div>
+            <div class="mat-card__body mat-stack">
+                @if (ai.Key == AiKeyState.Unreadable || Model.AiKeyIsMissing)
+                {
+                    <div class="mat-alert mat-alert--warning" role="status">@MatPaper.Controls.Ui.Icon("alert")<div class="mat-alert__body">@(ai.Key == AiKeyState.Unreadable ? L["The saved key can no longer be read. Enter it again."] : L["Enter the key for this address."])</div></div>
+                }
+                @if (problem is { IsOver: false })
+                {
+                    <div class="mat-alert mat-alert--warning" role="status">
+                        @MatPaper.Controls.Ui.Icon("alert")
+                        <div class="mat-alert__body">
+                            <strong>@Model.AiReason(problem.Failure)</strong>
+                            @if (pausedUntil is not null)
+                            {
+                                @L["Next try: {0}.", Fmt.DateTime(pausedUntil)]
+                            }
+                            <div class="mat-muted">@Fmt.DateTime(problem.AtUtc)@(problem.Status is { } status ? $" · HTTP {status}" : null)@(string.IsNullOrWhiteSpace(problem.Detail) ? null : " · " + problem.Detail)</div>
+                        </div>
+                    </div>
+                }
+                @if (MatAiGateway.IsOpenToTheWorld(ai.Url))
+                {
+                    <div class="mat-alert mat-alert--warning" role="status">@MatPaper.Controls.Ui.Icon("alert")<div class="mat-alert__body">@L["This address is not encrypted. Use https."]</div></div>
+                }
+
+                <mp-field asp-for="Ai.Enabled" kind="switch" label='@L["Suggestions by MatAi"]'
+                          help='@L["When on, MatPaper sends the text of new documents to {0}.", Uri.TryCreate(ai.Url, UriKind.Absolute, out var address) ? address.Host : "MatAi"]' />
+                <details class="mat-collapse">
+                    <summary>@L["What is sent?"]<mp-icon name="chevron-down" class="mat-accordion__chev" /></summary>
+                    <div class="mat-accordion__body mat-stack">
+                        <ul class="mat-stack">
+                            <li>@L["Sent: the text of a document (at most {0} characters) and the names of recipients, types, tags, projects and matching correspondents.", Fmt.Count(Model.AiTextLimit)]</li>
+                            <li>@L["Not sent: the file, pictures, e-invoices and documents that are recognised completely."]</li>
+                            <li>@L["This applies to the new documents of all users."]</li>
+                            <li>@L["MatAi passes the text on to the provider set up there, possibly outside the EU."]</li>
+                            <li>@L["To keep it in the house, send the tag \"documents\" to a model of your own in MatAi."]</li>
+                        </ul>
+                    </div>
+                </details>
+
+                <div class="mat-form__grid">
+                    @if (fromVariables)
+                    {
+                        <div class="mat-field mat-field--full">
+                            <label class="mat-label" for="locked-ai-url">@L["Address"]</label>
+                            <input class="mat-input" id="locked-ai-url" type="text" value="@ai.Url" disabled />
+                            <span class="mat-hint">@L["Set by the environment variable {0}; change it there.", "MATAI_URL"]</span>
+                        </div>
+                        <div class="mat-field">
+                            <label class="mat-label" for="locked-ai-model">@L["Model"]</label>
+                            <input class="mat-input" id="locked-ai-model" type="text" value="@ai.Model" disabled />
+                            <span class="mat-hint">@L["Set by the environment variable {0}; change it there.", "MATAI_MODEL"]</span>
+                        </div>
+                    }
+                    else
+                    {
+                        <mp-field asp-for="Ai.Url" kind="url" label='@L["Address"]' placeholder="https://ai.example.com/v1" autocomplete="off" full="true" />
+                        <mp-field asp-for="Ai.Key" kind="password" label='@L["Key"]' autocomplete="off"
+                                  help='@(ai.Key == AiKeyState.Saved ? L["Leave blank to keep the stored secret."].Value : L["In MatAi under Clients."].Value)' />
+                        @if (Model.AiModels.Count > 0)
+                        {
+                            <mp-field asp-for="Ai.Model" kind="select" label='@L["Model"]' asp-items="Model.AiModels" />
+                        }
+                        else
+                        {
+                            <mp-field asp-for="Ai.Model" label='@L["Model"]' autocomplete="off" help='@L["Test the connection to choose from a list."]' />
+                        }
+                    }
+                </div>
+
+                <dl class="mat-kv">
+                    <dt>@L["Asked today"]</dt>
+                    <dd>@(Model.AiDailyDocuments > 0 ? L["{0} of {1} documents", Model.AiAskedToday, Model.AiDailyDocuments] : L["{0} documents", Model.AiAskedToday])</dd>
+                    @if (problem is { IsOver: true })
+                    {
+                        <dt>@L["Last error"]</dt>
+                        <dd>@Fmt.DateTime(problem.AtUtc): @Model.AiReason(problem.Failure)</dd>
+                    }
+                </dl>
+
+                <div class="mat-btn-row">
+                    <button type="submit" class="mat-btn mat-btn--primary">@L["Save"]</button>
+                    <button type="submit" class="mat-btn mat-btn--secondary" asp-page-handler="AiTest">@MatPaper.Controls.Ui.Icon("plug")<span>@L["Save and test connection"]</span></button>
+                    @if (!fromVariables && (ai.IsComplete || ai.Key == AiKeyState.Unreadable))
+                    {
+                        <button type="submit" class="mat-btn mat-btn--danger" asp-page-handler="AiRemove" data-confirm='@L["Disconnect MatPaper from MatAi? The saved key is deleted."]'>@L["Disconnect"]</button>
+                    }
+                </div>
+            </div>
+        </div>
+    </form>
+
     <form method="post" class="mat-form" asp-page-handler="Mail" novalidate>
+        @{ ViewData["SummaryPrefix"] = "Mail"; }
+        <partial name="_ValidationSummary" />
         <div class="mat-card">
             <div class="mat-card__head"><h2 class="mat-card__title">@L["Mails of MatPaper"]</h2></div>
             <div class="mat-card__body mat-stack">

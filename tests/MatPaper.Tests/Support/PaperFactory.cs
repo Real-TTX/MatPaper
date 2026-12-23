@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MatPaper.Configuration;
 using MatPaper.Services;
+using MatPaper.Services.Ai;
 using MatPlatform;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -83,6 +84,10 @@ public class PaperFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable(MatPlatformSettings.ClientSecretVariable, authority is null ? null : "test-secret");
         Environment.SetEnvironmentVariable(MatPlatformSettings.InternalUrlVariable, null);
         Environment.SetEnvironmentVariable(MatPlatformSettings.PublicUrlVariable, publicUrl);
+        foreach (var variable in MatCapabilities.Of(MatCapabilities.AiOpenAi).Values.Select(v => v.Variable))
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
     }
 
     public string DataFolder => _data;
@@ -95,9 +100,9 @@ public class PaperFactory : WebApplicationFactory<Program>
 
         builder.ConfigureTestServices(services =>
         {
-            // No text recognition or schedules in the background: the tests look at the numbers they put in.
+            // No text recognition, questions to a model or schedules in the background: the tests look at the numbers they put in.
             foreach (var worker in services.Where(d => d.ServiceType == typeof(IHostedService)
-                         && (d.ImplementationType == typeof(DocumentProcessingService) || d.ImplementationType == typeof(TaskSchedulerService))).ToList())
+                         && (d.ImplementationType == typeof(DocumentProcessingService) || d.ImplementationType == typeof(TaskSchedulerService) || d.ImplementationType == typeof(DocumentAiService))).ToList())
             {
                 services.Remove(worker);
             }

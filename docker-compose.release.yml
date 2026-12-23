@@ -24,6 +24,9 @@ services:
     #   MATIDENTITY_CLIENT_ID: "matpaper"
     #   MATIDENTITY_CLIENT_SECRET: ""
     #   MATIDENTITY_INTERNAL_URL: ""       # http://matidentity:2300 inside Docker
+    #   MATAI_URL: ""                      # https://ai.example.com/v1: suggestions by MatAi, switched on under System -> App connections
+    #   MATAI_KEY: ""                      # the key of a client in MatAi
+    #   MATAI_MODEL: "default"
     depends_on:
       - db
 

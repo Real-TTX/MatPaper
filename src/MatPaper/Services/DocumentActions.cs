@@ -36,7 +36,8 @@ public sealed class DocumentActions(
     DocumentFilingService filing,
     DocumentProcessingQueue queue,
     DocumentAnalysisService analysis,
-    ArchiveNumberService numbers)
+    ArchiveNumberService numbers,
+    Ai.DocumentAiQueue ai)
 {
     /// <summary>
     /// The inbox's "Confirm": files the document (out of the staging area into <paramref name="storageLocationId"/>, else its target or the default; a found
@@ -119,6 +120,7 @@ public sealed class DocumentActions(
             await filing.RefileAndSaveAsync(document, ct);
         }
 
+        ai.Offer(document.Id, again: true);
         return result;
     }
 

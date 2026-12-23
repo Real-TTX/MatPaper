@@ -171,6 +171,7 @@ public sealed class DocumentProcessingService : BackgroundService
             // What the analysis found may change the path the template gives a filed document.
             document.UpdateDate = DateTime.UtcNow;
             await sp.GetRequiredService<DocumentFilingService>().RefileAndSaveAsync(document, ct);
+            sp.GetRequiredService<Ai.DocumentAiQueue>().Offer(documentId);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

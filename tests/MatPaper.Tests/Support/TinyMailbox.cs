@@ -35,7 +35,7 @@ public sealed class TinyMailbox : IDisposable
     {
         using var stream = new MemoryStream();
         mail.WriteTo(new FormatOptions { NewLineFormat = NewLineFormat.Dos }, stream);
-        _mails.Add(_mails.Count == 0 ? 1 : _mails.Keys.Last() + 1, (stream.ToArray(), mail.Subject));
+        _mails.Add(_mails.Count == 0 ? 1 : _mails.Keys.Last() + 1, (stream.ToArray(), mail.Subject ?? string.Empty));
     }
 
     public void Dispose() => _listener.Stop();

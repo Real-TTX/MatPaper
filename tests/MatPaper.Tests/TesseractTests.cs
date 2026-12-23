@@ -33,7 +33,9 @@ public sealed class TesseractTests
     /// <summary>The first page as a scanner delivers it, the sheet turned clockwise.</summary>
     private static byte[] Scan(byte[] pdf, int turned)
     {
+#pragma warning disable CA1416 // draws on every system the tests run on
         using var picture = Conversion.ToImage(pdf, 0, options: new RenderOptions(Dpi: 300, Rotation: (PdfRotation)(turned / 90)));
+#pragma warning restore CA1416
         using var data = picture.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }

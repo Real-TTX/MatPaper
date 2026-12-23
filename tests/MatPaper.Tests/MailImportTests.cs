@@ -248,13 +248,13 @@ public sealed class MailImportTests(PaperFactory site) : IClassFixture<PaperFact
             switch (entity)
             {
                 case Multipart many:
-                    var multipart = new BodyPartMultipart { ContentType = many.ContentType };
+                    var multipart = new BodyPartMultipart(many.ContentType, "1");
                     foreach (var part in many) { multipart.BodyParts.Add(Structure(part)); }
                     return multipart;
                 case MessagePart { Message: { } message }:
-                    return new BodyPartMessage { ContentType = entity.ContentType, Envelope = new Envelope { Subject = message.Subject }, Body = Structure(message.Body!) };
+                    return new BodyPartMessage(entity.ContentType, "1") { Envelope = new Envelope { Subject = message.Subject }, Body = Structure(message.Body!) };
                 default:
-                    return new BodyPartBasic { ContentType = entity.ContentType, ContentDisposition = entity.ContentDisposition, ContentId = entity.ContentId };
+                    return new BodyPartBasic(entity.ContentType, "1") { ContentDisposition = entity.ContentDisposition, ContentId = entity.ContentId };
             }
         }
 

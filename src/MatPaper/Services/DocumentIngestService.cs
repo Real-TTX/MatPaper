@@ -206,6 +206,7 @@ public sealed class DocumentIngestService(
                 .ConfigureAwait(false);
         }
 
+        var isLocationChosen = location is not null;
         if (location is null && !stage)
         {
             location = await db.StorageLocations
@@ -339,7 +340,7 @@ public sealed class DocumentIngestService(
             await sidecars.ApplyAsync(document, sidecar, actingUserId, ct).ConfigureAwait(false);
         }
 
-        NoteGiven(document, title, sidecar is not null);
+        NoteGiven(document, title, isLocationChosen, sidecar is not null);
 
         if (invoiceXml is not null)
         {
@@ -383,7 +384,7 @@ public sealed class DocumentIngestService(
     }
 
     /// <summary>What came with the document (chosen at the upload, preset by the import rule, in the metadata file) is no guess: the recognition leaves it alone.</summary>
-    private static void NoteGiven(Document document, string fileTitle, bool fromSidecar)
+    private static void NoteGiven(Document document, string fileTitle, bool isLocationChosen, bool fromSidecar)
     {
         var byPerson = !fromSidecar && document.Origin is DocumentOrigin.Upload or DocumentOrigin.CameraScan;
         var note = byPerson ? RecognitionNote.ByUser : new RecognitionNote { Source = RecognitionSource.Import, Kind = ReasonKind.Rule };
@@ -395,7 +396,7 @@ public sealed class DocumentIngestService(
         Given(RecognitionField.Type, document.DocumentTypeId is not null || document.DocumentType is not null);
         Given(RecognitionField.Project, document.ProjectId is not null || document.Project is not null);
         Given(RecognitionField.Date, document.DocumentDate is not null);
-        Given(RecognitionField.Location, document.StorageLocationId is not null);
+        Given(RecognitionField.Location, isLocationChosen); // the default location is nobody's choice: the recipient may have one of its own
         Given(RecognitionField.Title, document.Title != fileTitle);
         foreach (var link in document.DocumentTags.Where(t => t.TagId > 0))
         {

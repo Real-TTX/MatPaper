@@ -193,6 +193,18 @@ public sealed class RecognitionNotes
         }
     }
 
+    /// <summary>
+    /// A person has seen the document and leaves it as it is now: everything that was recognised is confirmed – but for <paramref name="except"/>, a field the
+    /// person was not shown (a client of the API that knows no recipients yet).
+    /// </summary>
+    public void ConfirmAll(string? except = null)
+    {
+        foreach (var field in _notes.Keys.Where(f => f != except).ToList())
+        {
+            Decided(field, changed: false, confirm: true);
+        }
+    }
+
     /// <summary>The tags a person took off again: they do not come back.</summary>
     public bool IsTagRefused(long tagId, bool isOnDocument)
         => !isOnDocument && this[RecognitionField.Tag(tagId)] is { Source: RecognitionSource.User };

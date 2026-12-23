@@ -77,6 +77,7 @@ builder.Services.AddSingleton<LearnedSuggestions>();
 builder.Services.AddScoped<DocumentAnalysisService>();
 builder.Services.AddScoped<MatPaper.Services.Recognition.RecipientPresets>();
 builder.Services.AddScoped<MatPaper.Services.Recognition.RecognitionJobs>();
+builder.Services.AddScoped<MatPaper.Services.Recognition.DocumentRecognitionService>();
 builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();
 

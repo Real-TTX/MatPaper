@@ -377,6 +377,16 @@ public sealed class DocumentIngestService(
             document.SetArchiveNumber(null);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
+        catch (DbUpdateException)
+        {
+            // an import goes on with its next file: this document must not be saved - and fail - again together with that one
+            foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State == EntityState.Added).ToList())
+            {
+                entry.State = EntityState.Detached;
+            }
+
+            throw;
+        }
 
         queue.Enqueue(document.Id);
 
@@ -499,10 +509,12 @@ public sealed class DocumentIngestService(
                 default:
                     try
                     {
+                        // the folders in an archive say as much about a file as those on a disk
+                        var from = (source ?? new DocumentSource()) with { Path = source?.Path is { Length: > 0 } folder ? $"{folder}/{item.Folder}" : item.Folder };
                         bool storageLeft;
                         if (item.Sidecar is null && options.Enabled && BarcodeReader.Supports(Path.GetExtension(item.Name)))
                         {
-                            storageLeft = await IngestScannedAsync(batch, item.Label, item.Name, item.Content!, target, options, ct).ConfigureAwait(false);
+                            storageLeft = await IngestScannedAsync(batch, item.Label, item.Name, item.Content!, target with { Source = from }, options, ct).ConfigureAwait(false);
                         }
                         else
                         {
@@ -510,7 +522,7 @@ public sealed class DocumentIngestService(
                             var result = await IngestAsync(
                                 stream, item.Name, storageLocationId, correspondentId, documentTypeId, projectId, tagIds,
                                 actingUserId, ct, reviewState, isCommon, origin, importTaskId, item.Sidecar,
-                                recipientId: recipientId, source: source).ConfigureAwait(false);
+                                recipientId: recipientId, source: from).ConfigureAwait(false);
                             batch.Add(item.Label, result);
                             storageLeft = result.Status != IngestStatus.NoStorage;
                         }

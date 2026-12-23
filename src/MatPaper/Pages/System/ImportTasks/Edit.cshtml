@@ -314,6 +314,8 @@
 
             <h3>@L["Preset metadata"]</h3>
             <div class="mat-form__grid">
+                <mp-picker create="false" asp-for="Input.RecipientId" label='@L["Recipient"]'
+                           asp-items="Model.RecipientOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]' />
                 <mp-picker asp-for="Input.CorrespondentId" label='@L["Correspondent"]'
                            asp-items="Model.CorrespondentOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]' />
                 <mp-picker asp-for="Input.DocumentTypeId" label='@L["Document type"]'

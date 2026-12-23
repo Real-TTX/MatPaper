@@ -16,7 +16,7 @@ RUN dotnet publish ./MatPaper/MatPaper.csproj -c Release -o /app/publish
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 
 # OCR + image/rendering + backup runtime dependencies
-#  - tesseract-ocr (+ deu/eng): OCR engine invoked via CLI
+#  - tesseract-ocr (+ deu/eng): OCR engine invoked via CLI; osd tells which way up a page lies
 #  - libfontconfig1: required by SkiaSharp native (thumbnail encoding)
 #  - postgresql-client: pg_dump for scheduled database backups
 #  - curl: the container HEALTHCHECK (the aspnet image ships without it)
@@ -25,6 +25,7 @@ RUN apt-get update \
         tesseract-ocr \
         tesseract-ocr-deu \
         tesseract-ocr-eng \
+        tesseract-ocr-osd \
         libfontconfig1 \
         postgresql-client \
         curl \

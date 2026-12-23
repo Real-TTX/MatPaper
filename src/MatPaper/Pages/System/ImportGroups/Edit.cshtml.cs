@@ -59,6 +59,7 @@ public class EditModel : PageModel
         new SelectListItem(_l["POP3 mailbox"].Value, ((int)ImportTaskType.Pop3).ToString())
     };
     public List<SelectListItem> UserOptions { get; private set; } = new();
+    public List<SelectListItem> RecipientOptions { get; private set; } = new();
     public List<SelectListItem> ProjectOptions { get; private set; } = new();
     public List<SelectListItem> TagOptions { get; private set; } = new();
 
@@ -213,6 +214,9 @@ public class EditModel : PageModel
         UserOptions = (await _db.Users.AsNoTracking()
                 .Where(u => u.IsActive).OrderBy(u => u.DisplayName).Select(u => new { u.Id, u.DisplayName, u.Username }).ToListAsync())
             .Select(u => new SelectListItem(string.IsNullOrWhiteSpace(u.DisplayName) ? u.Username : u.DisplayName, u.Id.ToString())).ToList();
+        RecipientOptions = (await _db.Recipients.AsNoTracking()
+                .Where(r => r.UpdateState != UpdateState.Deleted).OrderBy(r => r.Name).Select(r => new { r.Id, r.Name }).ToListAsync())
+            .Select(r => new SelectListItem(r.Name, r.Id.ToString())).ToList();
         ProjectOptions = (await _db.Projects.AsNoTracking()
                 .Where(p => p.UpdateState != UpdateState.Deleted).OrderBy(p => p.Name).Select(p => new { p.Id, p.Name }).ToListAsync())
             .Select(p => new SelectListItem(p.Name, p.Id.ToString())).ToList();

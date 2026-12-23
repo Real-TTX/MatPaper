@@ -53,6 +53,7 @@ public class EditModel : PageModel
 
     // Option lists.
     public List<SelectListItem> StorageLocationOptions { get; private set; } = new();
+    public List<SelectListItem> RecipientOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> ProjectOptions { get; private set; } = new();
@@ -265,6 +266,13 @@ public class EditModel : PageModel
             .Select(s => new { s.Id, s.Name })
             .ToListAsync();
 
+        var recipients = await _db.Recipients
+            .AsNoTracking()
+            .Where(r => r.UpdateState != UpdateState.Deleted)
+            .OrderBy(r => r.Name)
+            .Select(r => new { r.Id, r.Name })
+            .ToListAsync();
+
         var correspondents = await _db.Correspondents
             .AsNoTracking()
             .Where(c => c.UpdateState != UpdateState.Deleted)
@@ -302,6 +310,8 @@ public class EditModel : PageModel
 
         StorageLocationOptions = BuildOptions(
             storageLocations.Select(s => (s.Id, s.Name)), Input.StorageLocationId, "— default —");
+        RecipientOptions = BuildOptions(
+            recipients.Select(r => (r.Id, r.Name)), Input.RecipientId, "— None —");
         CorrespondentOptions = BuildOptions(
             correspondents.Select(c => (c.Id, c.Name)), Input.CorrespondentId, "— None —");
         DocumentTypeOptions = BuildOptions(

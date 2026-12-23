@@ -957,5 +957,55 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         Assert.Equal([b2, b1], order);
     }
 
+    [DbFact]
+    public async Task The_pages_of_rules_groups_and_exports_keep_the_recipient()
+    {
+        var s = await SeedAsync();
+        long recipient;
+        using (var scope = site.Services.CreateScope())
+        {
+            var db = Service<AppDbContext>(scope);
+            var entry = new Recipient { Name = "Haushalt Mustermann", CreateDate = DateTime.UtcNow, UpdateDate = DateTime.UtcNow, UpdateState = UpdateState.Created };
+            db.Add(entry);
+            await db.SaveChangesAsync();
+            recipient = entry.Id;
+        }
+
+        var browser = site.Browser();
+        var login = await (await browser.GetAsync("/Account/Login")).Content.ReadAsStringAsync();
+        await browser.PostAsync("/Account/Login", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["Input.Username"] = PaperFactory.AdminUser, ["Input.Password"] = PaperFactory.AdminPassword, ["__RequestVerificationToken"] = Token(login),
+        }));
+
+        foreach (var (page, fields) in new (string, Dictionary<string, string>)[]
+        {
+            ("ImportTasks", new() { ["Input.Type"] = "2", ["Input.SourcePath"] = "/scans", ["Input.LookbackMode"] = "all" }),
+            ("ImportGroups", new()),
+            ("ExportTasks", new() { ["Input.Type"] = "1", ["Input.TargetLocationId"] = s.Location.ToString(), ["Input.PathTemplate"] = "{Recipient}/{Title}{Ext}" }),
+        })
+        {
+            var empty = await (await browser.GetAsync($"/System/{page}/Edit")).Content.ReadAsStringAsync();
+            Assert.Contains("Input.RecipientId", empty, StringComparison.Ordinal);
+            fields["Input.Name"] = "Fuer den Haushalt " + page;
+            fields["Input.RecipientId"] = recipient.ToString();
+            fields["__RequestVerificationToken"] = Token(empty);
+            var saved = await browser.PostAsync($"/System/{page}/Edit", new FormUrlEncodedContent(fields));
+            Assert.True(saved.StatusCode == HttpStatusCode.Redirect, page + ": " + (saved.StatusCode == HttpStatusCode.OK ? await saved.Content.ReadAsStringAsync() : saved.StatusCode));
+
+            // the view names it, and the editor has it chosen (a new export leads back to the list, so its id comes from the database)
+            var id = Regex.Match(saved.Headers.Location!.OriginalString, @"\d+$").Value;
+            if (id.Length == 0)
+            {
+                using var scope = site.Services.CreateScope();
+                id = (await Service<AppDbContext>(scope).ExportTasks.SingleAsync(t => t.Name == fields["Input.Name"])).Id.ToString();
+            }
+
+            Assert.Contains("Haushalt Mustermann", await (await browser.GetAsync($"/System/{page}/Details?id={id}")).Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            var edit = await (await browser.GetAsync($"/System/{page}/Edit?id={id}")).Content.ReadAsStringAsync();
+            Assert.Contains($"name=\"Input.RecipientId\" value=\"{recipient}\"", edit, StringComparison.Ordinal);
+        }
+    }
+
     private static string Token(string page) => Regex.Match(page, "name=\"__RequestVerificationToken\"[^>]*?value=\"([^\"]+)\"").Groups[1].Value;
 }

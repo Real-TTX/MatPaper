@@ -18,7 +18,11 @@ public enum ArchiveItemKind
 /// <param name="Label">Where it sits: <c>mails.zip/2025/invoice.pdf</c> (for logs and messages).</param>
 /// <param name="Name">The file name alone, which becomes the title and the extension of the document.</param>
 /// <param name="Reason">What is wrong, for <see cref="ArchiveItemKind.Skipped"/> and <see cref="ArchiveItemKind.Problem"/>.</param>
-public sealed record ArchiveItem(ArchiveItemKind Kind, string Label, string Name, byte[]? Content, DocumentSidecar? Sidecar, string? Reason);
+public sealed record ArchiveItem(ArchiveItemKind Kind, string Label, string Name, byte[]? Content, DocumentSidecar? Sidecar, string? Reason)
+{
+    /// <summary>Where it lies, with the archive it is in: <c>mails.zip/2025</c>.</summary>
+    public string Folder => Label.LastIndexOf('/') is > 0 and var end ? Label[..end] : string.Empty;
+}
 
 /// <summary>
 /// What is inside an archive (.zip) that was uploaded or imported: the documents in it, one after the other, ready to
@@ -46,6 +50,9 @@ public static class DocumentArchive
     public const string Unreadable = "The file could not be read (damaged or password-protected).";
     public const string NotADocument = "Not a document.";
     public const string NestedTooDeep = "An archive inside an archive inside an archive is not opened.";
+
+    /// <summary>True when an entry failed for what it is, not for want of a place to store it: reading it again gives the same.</summary>
+    public static bool IsProblem(string reason) => reason is NotAnArchive or TooManyFiles or TooLarge or EntryTooLarge or Unreadable;
 
     /// <summary>The files MatPaper reads: PDF, images, XML (e-invoices).</summary>
     public static readonly IReadOnlyCollection<string> DocumentExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)

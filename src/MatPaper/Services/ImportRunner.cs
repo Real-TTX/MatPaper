@@ -12,6 +12,38 @@ using MimeKit;
 namespace MatPaper.Services;
 
 /// <summary>
+/// What a rule gives to every document it brings in, whatever it reads from: whose it is, whether it waits in the inbox, and what it is filed under.
+/// <paramref name="StorageLocationId"/> is only a location chosen in the rule itself, not the default one: a choice counts as given, a default does not.
+/// </summary>
+public sealed record ImportTarget(
+    long TaskId,
+    long? OwnerId,
+    bool SkipInbox,
+    bool IsCommon,
+    long? StorageLocationId,
+    long? RecipientId,
+    long? CorrespondentId,
+    long? DocumentTypeId,
+    long? ProjectId,
+    IReadOnlyList<long> TagIds)
+{
+    public ReviewState ReviewState => SkipInbox ? ReviewState.Reviewed : ReviewState.Pending;
+}
+
+/// <summary>What became of a mail, from good to bad.</summary>
+public enum MailOutcome
+{
+    /// <summary>Everything in it was dealt with: it can be marked, moved or deleted.</summary>
+    Done,
+
+    /// <summary>Something in it cannot be read (a damaged archive): it stays as it is for a person to look at, but trying again would not help.</summary>
+    Unreadable,
+
+    /// <summary>Something could not be stored: it stays as it is and is tried again.</summary>
+    NotStored
+}
+
+/// <summary>
 /// Executes an <see cref="ImportTask"/>: pulls documents from a watched folder or a
 /// mailbox (IMAP/POP3) and feeds each file into <see cref="DocumentIngestService"/>.
 /// </summary>
@@ -52,25 +84,65 @@ public sealed class ImportRunner
     {
         ArgumentNullException.ThrowIfNull(task);
 
-        // Imported documents are owned by the user picked on the task, else by whoever
-        // created it, falling back to the first active administrator so they never end
-        // up ownerless.
-        var shared = TaskSettingsJson.Read<CommonImportSettings>(task.SettingsJson);
-        var ownerId = await ResolveOwnerIdAsync(task, shared.OwnerUserId, ct).ConfigureAwait(false);
+        var target = await ResolveTargetAsync(task, ct).ConfigureAwait(false);
+        if (target.SkipInbox && !await _db.StorageLocations.AnyAsync(s => s.UpdateState != UpdateState.Deleted, ct).ConfigureAwait(false))
+        {
+            return new RunReport(false, 0, "No storage location configured (required when skipping the inbox)");
+        }
 
         return task.Type switch
         {
-            ImportTaskType.Filesystem => await RunFilesystemAsync(task, ownerId, ct).ConfigureAwait(false),
-            ImportTaskType.Smb => await RunSmbAsync(task, ownerId, ct).ConfigureAwait(false),
-            ImportTaskType.Imap => await RunMailAsync(task, isPop3: false, ownerId, ct).ConfigureAwait(false),
-            ImportTaskType.Pop3 => await RunMailAsync(task, isPop3: true, ownerId, ct).ConfigureAwait(false),
+            ImportTaskType.Filesystem => await RunFilesystemAsync(task, target, ct).ConfigureAwait(false),
+            ImportTaskType.Smb => await RunSmbAsync(task, target, ct).ConfigureAwait(false),
+            ImportTaskType.Imap => await RunMailAsync(task, isPop3: false, target, ct).ConfigureAwait(false),
+            ImportTaskType.Pop3 => await RunMailAsync(task, isPop3: true, target, ct).ConfigureAwait(false),
             _ => new RunReport(false, 0, $"Unsupported import type '{task.Type}'.")
         };
     }
 
+    /// <summary>
+    /// Reads out of the task what its documents get. Imported documents are owned by the user picked on the task, else by whoever created it, falling back
+    /// to the first active administrator so they never end up ownerless. What was deleted since the rule was made is not given to anything.
+    /// </summary>
+    public async Task<ImportTarget> ResolveTargetAsync(ImportTask task, CancellationToken ct)
+    {
+        var settings = TaskSettingsJson.Read<CommonImportSettings>(task.SettingsJson);
+        async Task<long?> StillThereAsync(long? id, IQueryable<long> ids)
+            => id is long wanted && await ids.ContainsAsync(wanted, ct).ConfigureAwait(false) ? wanted : null;
+
+        var tagIds = settings.TagIds ?? [];
+        return new ImportTarget(
+            task.Id,
+            await ResolveOwnerIdAsync(task, settings.OwnerUserId, ct).ConfigureAwait(false),
+            settings.SkipInbox,
+            settings.IsCommon,
+            await StillThereAsync(settings.StorageLocationId, _db.StorageLocations.Where(x => x.UpdateState != UpdateState.Deleted).Select(x => x.Id)).ConfigureAwait(false),
+            await StillThereAsync(settings.RecipientId, _db.Recipients.Where(x => x.UpdateState != UpdateState.Deleted).Select(x => x.Id)).ConfigureAwait(false),
+            await StillThereAsync(settings.CorrespondentId, _db.Correspondents.Where(x => x.UpdateState != UpdateState.Deleted).Select(x => x.Id)).ConfigureAwait(false),
+            await StillThereAsync(settings.DocumentTypeId, _db.DocumentTypes.Where(x => x.UpdateState != UpdateState.Deleted).Select(x => x.Id)).ConfigureAwait(false),
+            await StillThereAsync(settings.ProjectId, _db.Projects.Where(x => x.UpdateState != UpdateState.Deleted).Select(x => x.Id)).ConfigureAwait(false),
+            await _db.Tags.Where(t => tagIds.Contains(t.Id) && t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Hands one file to the ingest with everything the rule gives.</summary>
+    private Task<IngestBatch> IngestAsync(
+        Stream content, string fileName, ImportTarget target, DocumentOrigin origin, DocumentSource? source, CancellationToken ct,
+        DocumentSidecar? sidecar = null, IReadOnlyCollection<string>? archiveExtensions = null)
+        => _ingest.IngestFileAsync(
+            content, fileName, target.StorageLocationId, target.CorrespondentId, target.DocumentTypeId, target.ProjectId, target.TagIds, target.OwnerId, ct,
+            target.ReviewState, target.IsCommon, origin, target.TaskId, sidecar, archiveExtensions, target.RecipientId, source);
+
+    /// <summary>The folder of a file below the watched one ("Firma A/2025"); null for a file that lies in the watched folder itself.</summary>
+    private static DocumentSource? FolderSource(string pathBelow)
+    {
+        var path = pathBelow.Replace('\\', '/').Trim('/');
+        var end = path.LastIndexOf('/');
+        return end < 0 ? null : new DocumentSource(Path: path[..end]);
+    }
+
     // ----- SMB / CIFS network share ----------------------------------------
 
-    private async Task<RunReport> RunSmbAsync(ImportTask task, long? ownerId, CancellationToken ct)
+    private async Task<RunReport> RunSmbAsync(ImportTask task, ImportTarget target, CancellationToken ct)
     {
         var settings = TaskSettingsJson.Read<SmbImportSettings>(task.SettingsJson);
         var share = await _connections.ResolveSmbAsync(settings, null, ct).ConfigureAwait(false);
@@ -79,13 +151,6 @@ public sealed class ImportRunner
             return new RunReport(false, 0, "SMB host or share not configured");
         }
 
-        var locationId = await ResolveStorageLocationIdAsync(settings.StorageLocationId, ct).ConfigureAwait(false);
-        if (locationId is null && settings.SkipInbox)
-        {
-            return new RunReport(false, 0, "No storage location configured (required when skipping the inbox)");
-        }
-
-        var reviewState = settings.SkipInbox ? ReviewState.Reviewed : ReviewState.Pending;
         var log = StartLog();
         var count = 0;
 
@@ -117,6 +182,7 @@ public sealed class ImportRunner
             var keep = new HashSet<string>(StringComparer.Ordinal);
             var skipped = 0;
             var leavesFile = string.IsNullOrWhiteSpace(settings.PostAction) || settings.PostAction.Equals("none", StringComparison.OrdinalIgnoreCase);
+            var root = (settings.Path ?? string.Empty).Replace('/', '\\').Trim('\\') + "\\";
 
             foreach (var entry in files)
             {
@@ -154,11 +220,9 @@ public sealed class ImportRunner
                         ? DocumentSidecar.TryParse(session.ReadAllBytes(file + DocumentStorageService.MetadataCompanion))
                         : null;
                     await using var stream = new MemoryStream(bytes);
-                    var batch = await _ingest.IngestFileAsync(
-                        stream, fileName, locationId,
-                        settings.CorrespondentId, settings.DocumentTypeId, settings.ProjectId,
-                        settings.TagIds ?? new List<long>(), ownerId, ct, reviewState, settings.IsCommon,
-                        origin: DocumentOrigin.ImportFolder, importTaskId: task.Id, sidecar: sidecar).ConfigureAwait(false);
+                    var below = file.TrimStart('\\');
+                    var source = FolderSource(below.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? below[root.Length..] : below);
+                    var batch = await IngestAsync(stream, fileName, target, DocumentOrigin.ImportFolder, source, ct, sidecar).ConfigureAwait(false);
 
                     count += batch.Created;
                     LogBatch(log, batch, "Imported", "Skipped");
@@ -292,19 +356,13 @@ public sealed class ImportRunner
 
     // ----- Filesystem -------------------------------------------------------
 
-    private async Task<RunReport> RunFilesystemAsync(ImportTask task, long? ownerId, CancellationToken ct)
+    private async Task<RunReport> RunFilesystemAsync(ImportTask task, ImportTarget target, CancellationToken ct)
     {
         var settings = TaskSettingsJson.Read<FilesystemImportSettings>(task.SettingsJson);
 
         if (string.IsNullOrWhiteSpace(settings.SourcePath) || !Directory.Exists(settings.SourcePath))
         {
             return new RunReport(false, 0, "Source folder not found");
-        }
-
-        var locationId = await ResolveStorageLocationIdAsync(settings.StorageLocationId, ct).ConfigureAwait(false);
-        if (locationId is null && settings.SkipInbox)
-        {
-            return new RunReport(false, 0, "No storage location configured (required when skipping the inbox)");
         }
 
         var log = StartLog();
@@ -366,19 +424,8 @@ public sealed class ImportRunner
                 IngestBatch batch;
                 await using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    batch = await _ingest.IngestFileAsync(
-                        stream,
-                        fileName,
-                        locationId,
-                        settings.CorrespondentId,
-                        settings.DocumentTypeId,
-                        settings.ProjectId,
-                        settings.TagIds ?? new List<long>(),
-                        actingUserId: ownerId,
-                        ct,
-                        reviewState: settings.SkipInbox ? ReviewState.Reviewed : ReviewState.Pending,
-                        isCommon: settings.IsCommon,
-                        origin: DocumentOrigin.ImportFolder, importTaskId: task.Id, sidecar: sidecar).ConfigureAwait(false);
+                    var source = FolderSource(Path.GetRelativePath(settings.SourcePath, file));
+                    batch = await IngestAsync(stream, fileName, target, DocumentOrigin.ImportFolder, source, ct, sidecar).ConfigureAwait(false);
                 }
 
                 count += batch.Created;
@@ -541,6 +588,9 @@ public sealed class ImportRunner
         return new SharedImapSession(client);
     }
 
+    /// <summary>After this many new messages in a row that could not be stored a run gives up for now.</summary>
+    private const int MaxFailedInARow = 5;
+
     /// <summary>True (and says so in the log) once a run has imported as many documents as the rule allows.</summary>
     private static bool LimitReached(int count, int max, StringBuilder log)
     {
@@ -549,18 +599,11 @@ public sealed class ImportRunner
         return true;
     }
 
-    private async Task<RunReport> RunMailAsync(ImportTask task, bool isPop3, long? ownerId, CancellationToken ct)
+    private async Task<RunReport> RunMailAsync(ImportTask task, bool isPop3, ImportTarget target, CancellationToken ct)
     {
         var settings = TaskSettingsJson.Read<MailImportSettings>(task.SettingsJson);
 
-        var locationId = await ResolveStorageLocationIdAsync(settings.StorageLocationId, ct).ConfigureAwait(false);
-        if (locationId is null && settings.SkipInbox)
-        {
-            return new RunReport(false, 0, "No storage location configured (required when skipping the inbox)");
-        }
-
         var mail = await _connections.ResolveMailAsync(settings, ct).ConfigureAwait(false);
-        var extensions = ParseExtensions(settings.AttachmentExtensions);
         var senderRegex = CompileRegex(settings.SenderRegex);
         var subjectRegex = CompileRegex(settings.SubjectRegex);
 
@@ -570,8 +613,8 @@ public sealed class ImportRunner
         try
         {
             count = isPop3
-                ? await RunPop3Async(task, settings, mail, extensions, senderRegex, subjectRegex, locationId, ownerId, log, ct).ConfigureAwait(false)
-                : await RunImapAsync(task, settings, mail, extensions, senderRegex, subjectRegex, locationId, ownerId, log, ct).ConfigureAwait(false);
+                ? await RunPop3Async(task, settings, mail, senderRegex, subjectRegex, target, log, ct).ConfigureAwait(false)
+                : await RunImapAsync(task, settings, mail, senderRegex, subjectRegex, target, log, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -591,16 +634,13 @@ public sealed class ImportRunner
         ImportTask task,
         MailImportSettings settings,
         ResolvedMail mail,
-        IReadOnlyCollection<string> extensions,
         Regex? senderRegex,
         Regex? subjectRegex,
-        long? locationId,
-        long? ownerId,
+        ImportTarget target,
         StringBuilder log,
         CancellationToken ct)
     {
         var count = 0;
-        var reviewState = settings.SkipInbox ? ReviewState.Reviewed : ReviewState.Pending;
         // Inside a group run the connection is shared (and closed by the group); alone the rule opens its own.
         var ownClient = SharedImap is null ? new ImapClient() : null;
         var client = SharedImap?.Client ?? ownClient!;
@@ -622,8 +662,9 @@ public sealed class ImportRunner
             var cutoff = ImportSync.Cutoff(settings.LookbackMode, settings.LookbackDays, settings.LookbackDate, DateTime.UtcNow);
             var state = ImportSync.Load(task);
             var resume = state.UidValidity == folder.UidValidity && state.LastUid > 0;
+            var retry = resume ? state.Retry.ToHashSet() : [];
 
-            // Only what is new: UIDs above the last one handled, and not older than the lookback.
+            // Only what is new: UIDs above the last one handled (and those that could not be stored then), and not older than the lookback.
             var query = ServerFilter(settings, client);
             if (cutoff is DateTime since)
             {
@@ -631,16 +672,18 @@ public sealed class ImportRunner
             }
             if (resume)
             {
-                query = query.And(SearchQuery.Uids(new UniqueIdRange(new UniqueId((uint)(state.LastUid + 1)), UniqueId.MaxValue)));
+                SearchQuery open = SearchQuery.Uids(new UniqueIdRange(new UniqueId((uint)(state.LastUid + 1)), UniqueId.MaxValue));
+                query = query.And(retry.Count == 0 ? open : open.Or(SearchQuery.Uids(retry.Select(id => new UniqueId(id)).ToList())));
             }
 
             // "UID n:*" with n above the highest UID still returns the LAST message (RFC 3501 treats
             // the range as n:max in either order), so anything not above the stored UID is dropped.
             log.AppendLine("Searching the mailbox ...");
             var found = await folder.SearchAsync(query, ct).ConfigureAwait(false);
-            IList<UniqueId> uids = resume ? found.Where(u => u.Id > state.LastUid).ToList() : found;
+            IList<UniqueId> uids = resume ? found.Where(u => u.Id > state.LastUid || retry.Contains(u.Id)).ToList() : found;
+            retry.IntersectWith(uids.Select(u => u.Id)); // one that is gone, or read by now, is not waited for
             log.AppendLine(resume
-                ? $"Continuing after message {state.LastUid}: {uids.Count} new message(s)."
+                ? $"Continuing after message {state.LastUid}: {uids.Count - retry.Count} new message(s)" + (retry.Count > 0 ? $", {retry.Count} to try again." : ".")
                 : $"No earlier position stored: {uids.Count} message(s) to check.");
 
             // Headers first (envelope only, no body): a mailbox with thousands of mails should not
@@ -675,9 +718,10 @@ public sealed class ImportRunner
             var post = MailPostActions.Parse(settings.PostAction);
             var moveDest = post.Move ? GetOrCreateFolder(client, settings.MoveToFolder) : null;
 
-            // The position only advances past messages that were fully handled, so one that
-            // fails is tried again next time; it is saved even when the run is cut short.
+            // The position only advances past messages that were looked at to the end, and what could not
+            // be stored of those is noted to be tried again; both are saved even when the run is cut short.
             long lastDone = resume ? state.LastUid : 0;
+            var failedInARow = 0;
             try
             {
                 var checkedCount = 0;
@@ -693,6 +737,7 @@ public sealed class ImportRunner
 
                     if (!wanted.Contains(uid.Id))
                     {
+                        retry.Remove(uid.Id);
                         lastDone = Math.Max(lastDone, uid.Id);
                         continue;
                     }
@@ -700,16 +745,38 @@ public sealed class ImportRunner
                     var message = await folder.GetMessageAsync(uid, ct).ConfigureAwait(false);
                     if (!MessageMatches(message, settings, senderRegex, subjectRegex))
                     {
+                        retry.Remove(uid.Id);
                         lastDone = Math.Max(lastDone, uid.Id);
                         continue;
                     }
 
-                    count += await ImportAttachmentsAsync(message, extensions, locationId, ownerId, reviewState, settings.IsCommon, task.Id, log, ct).ConfigureAwait(false);
-                    if (settings.ImportBodyAsPdf)
+                    var (created, outcome) = await ImportMessageAsync(message, settings, target, mail.Username, log, ct).ConfigureAwait(false);
+                    count += created;
+                    if (outcome != MailOutcome.Done)
                     {
-                        count += await ImportBodyAsPdfAsync(message, locationId, ownerId, reviewState, settings.IsCommon, task.Id, log, ct).ConfigureAwait(false);
+                        if (outcome == MailOutcome.NotStored)
+                        {
+                            // Nothing can be stored at the moment (the disk is full, the share is away): there is no point in reading the whole mailbox.
+                            retry.Add(uid.Id);
+                            failedInARow += uid.Id > lastDone ? 1 : 0;
+                        }
+                        else
+                        {
+                            retry.Remove(uid.Id);
+                        }
+
+                        lastDone = Math.Max(lastDone, uid.Id);
+                        if (failedInARow >= MaxFailedInARow)
+                        {
+                            log.AppendLine($"{failedInARow} messages in a row could not be stored, so the run stops here. The next one tries them again.");
+                            break;
+                        }
+
+                        if (LimitReached(count, settings.MaxPerRun, log)) { break; }
+                        continue;
                     }
 
+                    failedInARow = 0;
                     var flags = MessageFlags.None;
                     if (post.MarkSeen) { flags |= MessageFlags.Seen; }
                     if (post.Flag) { flags |= MessageFlags.Flagged; }
@@ -724,6 +791,7 @@ public sealed class ImportRunner
                         await folder.MoveToAsync(uid, moveDest, ct).ConfigureAwait(false);
                     }
 
+                    retry.Remove(uid.Id);
                     lastDone = Math.Max(lastDone, uid.Id);
                     if (LimitReached(count, settings.MaxPerRun, log)) { break; }
                 }
@@ -734,6 +802,7 @@ public sealed class ImportRunner
                 {
                     state.UidValidity = folder.UidValidity;
                     state.LastUid = lastDone;
+                    state.Retry = retry.Order().ToList();
                     await ImportSync.SaveAsync(_db, task.Id, state).ConfigureAwait(false);
                 }
             }
@@ -763,16 +832,13 @@ public sealed class ImportRunner
         ImportTask task,
         MailImportSettings settings,
         ResolvedMail mail,
-        IReadOnlyCollection<string> extensions,
         Regex? senderRegex,
         Regex? subjectRegex,
-        long? locationId,
-        long? ownerId,
+        ImportTarget target,
         StringBuilder log,
         CancellationToken ct)
     {
         var count = 0;
-        var reviewState = settings.SkipInbox ? ReviewState.Reviewed : ReviewState.Pending;
         using var client = new Pop3Client();
         try
         {
@@ -825,23 +891,20 @@ public sealed class ImportRunner
                         continue;
                     }
 
-                    count += await ImportAttachmentsAsync(message, extensions, locationId, ownerId, reviewState, settings.IsCommon, task.Id, log, ct).ConfigureAwait(false);
-                    if (settings.ImportBodyAsPdf)
-                    {
-                        count += await ImportBodyAsPdfAsync(message, locationId, ownerId, reviewState, settings.IsCommon, task.Id, log, ct).ConfigureAwait(false);
-                    }
-
-                    if (post.Delete)
+                    var (created, outcome) = await ImportMessageAsync(message, settings, target, mail.Username, log, ct).ConfigureAwait(false);
+                    count += created;
+                    if (post.Delete && outcome == MailOutcome.Done)
                     {
                         await client.DeleteMessageAsync(index, ct).ConfigureAwait(false);
                     }
 
-                    if (id is not null) { handled.Add(id); }
+                    if (id is not null && outcome != MailOutcome.NotStored) { handled.Add(id); } // else it is tried again
                     if (LimitReached(count, settings.MaxPerRun, log)) { break; }
                 }
             }
             finally
             {
+                handled.UnionWith(known.Intersect(uidls)); // the limit can end a run before it came by them
                 state.Seen = handled.ToList();
                 await ImportSync.SaveAsync(_db, task.Id, state).ConfigureAwait(false);
                 if (skipped > 0)
@@ -861,43 +924,127 @@ public sealed class ImportRunner
         return count;
     }
 
-    private async Task<int> ImportBodyAsPdfAsync(
-        MimeMessage message,
-        long? locationId,
-        long? ownerId,
-        ReviewState reviewState,
-        bool isCommon,
-        long importTaskId,
-        StringBuilder log,
-        CancellationToken ct)
+    /// <summary>
+    /// Imports the files of one message (its own and those of the mails attached to it) and, when the rule says so, its text as a PDF. Nothing is thrown for
+    /// a file that fails: the outcome tells whether the message is dealt with.
+    /// </summary>
+    /// <param name="mailbox">The sign-in of the mailbox: the address a blind copy or a mailing list went to.</param>
+    public async Task<(int Created, MailOutcome Outcome)> ImportMessageAsync(
+        MimeMessage message, MailImportSettings settings, ImportTarget target, string? mailbox, StringBuilder log, CancellationToken ct)
     {
+        var count = 0;
+        var outcome = MailOutcome.Done;
+        void Worst(MailOutcome other) => outcome = (MailOutcome)Math.Max((int)outcome, (int)other);
+
+        var extensions = ParseExtensions(settings.AttachmentExtensions);
+        foreach (var file in MailReader.Files(message, extensions))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await using var buffer = new MemoryStream();
+                if (file.Part is MessagePart { Message: { } attached })
+                {
+                    await attached.WriteToAsync(buffer, ct).ConfigureAwait(false);
+                }
+                else if (file.Part is MimePart { Content: { } content })
+                {
+                    await content.DecodeToAsync(buffer, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    continue;
+                }
+
+                buffer.Position = 0;
+
+                // A .zip attachment (when the rule lists ".zip") is opened; the files in it count as documents
+                // when their type is in the same list.
+                var batch = await IngestAsync(
+                    buffer, file.Name, target, DocumentOrigin.Mail, MailReader.SourceOf(file.Message, message, mailbox), ct, archiveExtensions: extensions).ConfigureAwait(false);
+
+                count += batch.Created;
+                LogBatch(log, batch, "Imported attachment", "Skipped attachment");
+                if (batch.Outcome == IngestOutcome.Incomplete)
+                {
+                    Worst(batch.NoStorage == 0 && batch.Failed.All(f => DocumentArchive.IsProblem(f.Reason)) ? MailOutcome.Unreadable : MailOutcome.NotStored);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to import attachment '{FileName}'.", file.Name);
+                log.AppendLine($"Error ({file.Name}): {ex.Message}");
+                Worst(MailOutcome.NotStored);
+            }
+        }
+
+        if (settings.ImportBodyAsPdf)
+        {
+            foreach (var inner in MailReader.Messages(message))
+            {
+                ct.ThrowIfCancellationRequested();
+                var (created, bodyOutcome) = await ImportBodyAsPdfAsync(inner, message, target, mailbox, log, ct).ConfigureAwait(false);
+                count += created ? 1 : 0;
+                Worst(bodyOutcome);
+            }
+        }
+
+        if (outcome != MailOutcome.Done)
+        {
+            log.AppendLine($"The message stays in the mailbox as it is{(outcome == MailOutcome.NotStored ? " and is tried again" : string.Empty)}: {message.Subject}");
+        }
+
+        return (count, outcome);
+    }
+
+    private async Task<(bool Created, MailOutcome Outcome)> ImportBodyAsPdfAsync(
+        MimeMessage message, MimeMessage mail, ImportTarget target, string? mailbox, StringBuilder log, CancellationToken ct)
+    {
+        var body = message.HtmlBody ?? message.TextBody ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(body) && message.BodyParts.OfType<MessagePart>().Any())
+        {
+            return (false, MailOutcome.Done); // forwarded without a word: what it says is in the mail attached to it
+        }
+
+        var subject = string.IsNullOrWhiteSpace(message.Subject) ? "E-Mail" : message.Subject;
+        byte[] pdf;
         try
         {
-            var html = message.HtmlBody ?? message.TextBody ?? string.Empty;
-            var subject = string.IsNullOrWhiteSpace(message.Subject) ? "E-Mail" : message.Subject;
-            var from = message.From?.ToString() ?? string.Empty;
-            var to = message.To?.ToString() ?? string.Empty;
+            pdf = _htmlToPdf.Convert(body, subject, message.From.ToString(), message.To.ToString(), message.Date);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "The text of a message could not be made a PDF.");
+            log.AppendLine("Mail body -> PDF failed: " + ex.Message);
+            return (false, MailOutcome.Unreadable);
+        }
 
-            var pdf = _htmlToPdf.Convert(html, subject, from, to, message.Date);
-            var fileName = SanitizeFileName(subject) + ".pdf";
-
+        try
+        {
+            var fileName = MailReader.SafeFileName(subject) + ".pdf";
             await using var stream = new MemoryStream(pdf);
             var result = await _ingest.IngestAsync(
-                stream, fileName, locationId, null, null, null, Array.Empty<long>(), ownerId, ct, reviewState, isCommon,
-                origin: DocumentOrigin.Mail, importTaskId: importTaskId).ConfigureAwait(false);
+                stream, fileName, target.StorageLocationId, target.CorrespondentId, target.DocumentTypeId, target.ProjectId, target.TagIds, target.OwnerId, ct,
+                target.ReviewState, target.IsCommon, DocumentOrigin.Mail, target.TaskId,
+                knownContentHash: MailReader.ContentHash(message, body),
+                recipientId: target.RecipientId, source: MailReader.SourceOf(message, mail, mailbox)).ConfigureAwait(false);
 
             if (result.Status == IngestStatus.Created)
             {
                 log.AppendLine("Imported mail body as PDF: " + fileName);
-                return 1;
             }
 
-            return 0;
+            return (result.Status == IngestStatus.Created, result.Status == IngestStatus.NoStorage ? MailOutcome.NotStored : MailOutcome.Done);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _logger.LogWarning(ex, "The text of a message could not be stored.");
             log.AppendLine("Mail body -> PDF failed: " + ex.Message);
-            return 0;
+            return (false, MailOutcome.NotStored);
         }
     }
 
@@ -950,97 +1097,6 @@ public sealed class ImportRunner
         => result.RefusedNumber is { } refused ? $" (archive number {refused} belongs to another document - filed without a number)"
             : result.ArchiveNumber is { } number ? $" (archive number {number})"
             : string.Empty;
-
-    private static string SanitizeFileName(string name)
-    {
-        var cleaned = new string(name.Select(ch => Array.IndexOf(Path.GetInvalidFileNameChars(), ch) >= 0 ? '_' : ch).ToArray()).Trim();
-        if (cleaned.Length > 120)
-        {
-            cleaned = cleaned[..120];
-        }
-        return string.IsNullOrWhiteSpace(cleaned) ? "E-Mail" : cleaned;
-    }
-
-    private async Task<int> ImportAttachmentsAsync(
-        MimeMessage message,
-        IReadOnlyCollection<string> extensions,
-        long? locationId,
-        long? ownerId,
-        ReviewState reviewState,
-        bool isCommon,
-        long importTaskId,
-        StringBuilder log,
-        CancellationToken ct)
-    {
-        var count = 0;
-
-        foreach (var attachment in message.Attachments)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            var fileName = attachment.ContentDisposition?.FileName ?? attachment.ContentType?.Name;
-            if (string.IsNullOrWhiteSpace(fileName))
-            {
-                continue;
-            }
-
-            var ext = Path.GetExtension(fileName).ToLowerInvariant();
-            if (ext.Length == 0 || !extensions.Contains(ext))
-            {
-                continue;
-            }
-
-            try
-            {
-                await using var buffer = new MemoryStream();
-                if (attachment is MessagePart messagePart && messagePart.Message is not null)
-                {
-                    await messagePart.Message.WriteToAsync(buffer, ct).ConfigureAwait(false);
-                }
-                else if (attachment is MimePart mimePart && mimePart.Content is not null)
-                {
-                    await mimePart.Content.DecodeToAsync(buffer, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    continue;
-                }
-
-                buffer.Position = 0;
-
-                // A .zip attachment (when the rule lists ".zip") is opened; the files in it count as documents
-                // when their type is in the same list.
-                var batch = await _ingest.IngestFileAsync(
-                    buffer,
-                    fileName,
-                    locationId,
-                    correspondentId: null,
-                    documentTypeId: null,
-                    projectId: null,
-                    tagIds: new List<long>(),
-                    actingUserId: ownerId,
-                    ct,
-                    reviewState: reviewState,
-                    isCommon: isCommon,
-                    origin: DocumentOrigin.Mail, importTaskId: importTaskId,
-                    archiveExtensions: extensions).ConfigureAwait(false);
-
-                count += batch.Created;
-                LogBatch(log, batch, "Imported attachment", "Skipped attachment");
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to import attachment '{FileName}'.", fileName);
-                log.AppendLine($"Error ({fileName}): {ex.Message}");
-            }
-        }
-
-        return count;
-    }
 
     // ----- Connection test --------------------------------------------------
 
@@ -1101,41 +1157,6 @@ public sealed class ImportRunner
     }
 
     // ----- Helpers ----------------------------------------------------------
-
-    private async Task<long?> ResolveStorageLocationIdAsync(long? preferred, CancellationToken ct)
-    {
-        if (preferred is { } id)
-        {
-            var exists = await _db.StorageLocations
-                .AsNoTracking()
-                .AnyAsync(s => s.Id == id && s.UpdateState != UpdateState.Deleted, ct)
-                .ConfigureAwait(false);
-
-            if (exists)
-            {
-                return id;
-            }
-        }
-
-        var defaultId = await _db.StorageLocations
-            .AsNoTracking()
-            .Where(s => s.UpdateState != UpdateState.Deleted && s.IsDefault)
-            .Select(s => (long?)s.Id)
-            .FirstOrDefaultAsync(ct)
-            .ConfigureAwait(false);
-
-        if (defaultId is not null)
-        {
-            return defaultId;
-        }
-
-        return await _db.StorageLocations
-            .AsNoTracking()
-            .Where(s => s.UpdateState != UpdateState.Deleted)
-            .Select(s => (long?)s.Id)
-            .FirstOrDefaultAsync(ct)
-            .ConfigureAwait(false);
-    }
 
     internal static SecureSocketOptions SecureOption(bool useSsl)
         => useSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTlsWhenAvailable;

@@ -98,7 +98,7 @@ public class DetailsModel : PageModel
     private async Task DescribeAsync(ImportTask task)
     {
         const string none = "—";
-        long? locationId, correspondentId, typeId, projectId, ownerId;
+        long? locationId, recipientId, correspondentId, typeId, projectId, ownerId;
         List<long> tagIds;
         bool skipInbox, isCommon;
         string lookbackMode, postAction;
@@ -120,7 +120,7 @@ public class DetailsModel : PageModel
                 AddIfSet(Source, _l["To contains"].Value, s.ToFilter);
                 AddIfSet(Source, _l["Subject contains"].Value, s.SubjectFilter);
                 Source.Add((_l["Attachments"].Value, s.AttachmentExtensions + (s.ImportBodyAsPdf ? " + " + _l["Mail body as PDF"].Value : "")));
-                locationId = s.StorageLocationId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
+                locationId = s.StorageLocationId; recipientId = s.RecipientId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
                 projectId = s.ProjectId; tagIds = s.TagIds; skipInbox = s.SkipInbox; isCommon = s.IsCommon; ownerId = s.OwnerUserId;
                 lookbackMode = s.LookbackMode; lookbackDays = s.LookbackDays; lookbackDate = s.LookbackDate;
                 postAction = s.PostAction;
@@ -133,7 +133,7 @@ public class DetailsModel : PageModel
                 Source.Add((_l["SMB share"].Value, "\\\\" + s.Host + "\\" + s.Share));
                 Source.Add((_l["Path"].Value, string.IsNullOrWhiteSpace(s.Path) ? "/" : s.Path));
                 Source.Add((_l["Pattern"].Value, s.Pattern + (s.Recursive ? " (" + _l["with subfolders"].Value + ")" : "")));
-                locationId = s.StorageLocationId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
+                locationId = s.StorageLocationId; recipientId = s.RecipientId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
                 projectId = s.ProjectId; tagIds = s.TagIds; skipInbox = s.SkipInbox; isCommon = s.IsCommon; ownerId = s.OwnerUserId;
                 lookbackMode = s.LookbackMode; lookbackDays = s.LookbackDays; lookbackDate = s.LookbackDate;
                 postAction = s.PostAction;
@@ -144,7 +144,7 @@ public class DetailsModel : PageModel
                 var s = TaskSettingsJson.Read<FilesystemImportSettings>(task.SettingsJson);
                 Source.Add((_l["Path"].Value, s.SourcePath));
                 Source.Add((_l["Pattern"].Value, s.Pattern + (s.Recursive ? " (" + _l["with subfolders"].Value + ")" : "")));
-                locationId = s.StorageLocationId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
+                locationId = s.StorageLocationId; recipientId = s.RecipientId; correspondentId = s.CorrespondentId; typeId = s.DocumentTypeId;
                 projectId = s.ProjectId; tagIds = s.TagIds; skipInbox = s.SkipInbox; isCommon = s.IsCommon; ownerId = s.OwnerUserId;
                 lookbackMode = s.LookbackMode; lookbackDays = s.LookbackDays; lookbackDate = s.LookbackDate;
                 postAction = s.PostAction;
@@ -176,6 +176,10 @@ public class DetailsModel : PageModel
         Filing.Add((_l["Storage location"].Value, locationId is long lid
             ? await _db.StorageLocations.AsNoTracking().Where(x => x.Id == lid).Select(x => x.Name).FirstOrDefaultAsync() ?? none
             : _l["Default location"].Value));
+        if (recipientId is long rid)
+        {
+            Filing.Add((_l["Recipient"].Value, await _db.Recipients.AsNoTracking().Where(x => x.Id == rid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));
+        }
         if (correspondentId is long coid)
         {
             Filing.Add((_l["Correspondent"].Value, await _db.Correspondents.AsNoTracking().Where(x => x.Id == coid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));

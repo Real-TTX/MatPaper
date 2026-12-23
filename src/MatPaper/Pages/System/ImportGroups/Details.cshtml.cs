@@ -122,6 +122,10 @@ public class DetailsModel : PageModel
         Target.Add((_l["Storage location"].Value, g.StorageLocationId is long lid
             ? await _db.StorageLocations.AsNoTracking().Where(x => x.Id == lid).Select(x => x.Name).FirstOrDefaultAsync() ?? none
             : _l["Default location"].Value));
+        if (g.RecipientId is long rid)
+        {
+            Target.Add((_l["Recipient"].Value, await _db.Recipients.AsNoTracking().Where(x => x.Id == rid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));
+        }
         if (g.ProjectId is long pid)
         {
             Target.Add((_l["Project"].Value, await _db.Projects.AsNoTracking().Where(x => x.Id == pid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));

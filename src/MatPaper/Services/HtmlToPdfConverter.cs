@@ -5,6 +5,7 @@ using AngleSharp.Html.Parser;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using MatPaper.Configuration;
 
 namespace MatPaper.Services;
 
@@ -12,12 +13,15 @@ namespace MatPaper.Services;
 /// Converts an e-mail body (HTML or plain text) into a self-contained, archival
 /// PDF. The HTML is parsed with AngleSharp and reduced to readable text while
 /// preserving basic block structure (headings, paragraphs and list items become
-/// separate lines). Rendering is done with QuestPDF: a labelled header block
-/// (From / To / Date / Subject), a divider and the wrapped body text.
+/// separate lines, a row of a table one line). Rendering is done with QuestPDF: a labelled header block
+/// (From / To / Date / Subject, in the language of the instance), a divider and the wrapped body text.
 /// This converter is best-effort and never throws on odd markup.
 /// </summary>
-public sealed class HtmlToPdfConverter
+public sealed class HtmlToPdfConverter(AppConfig config)
 {
+    /// <summary>Written into the PDF: the text recognition does not look for the address field of a letter in a mail.</summary>
+    public const string Creator = "MatPaper mail";
+
     // Block-level elements whose boundaries introduce a line break in the
     // extracted text. Inline elements simply contribute their text.
     private static readonly HashSet<string> BlockElements = new(StringComparer.OrdinalIgnoreCase)
@@ -53,6 +57,7 @@ public sealed class HtmlToPdfConverter
     /// <returns>The rendered PDF as a byte array.</returns>
     public byte[] Convert(string html, string subject, string from, string to, DateTimeOffset? sentDate)
     {
+        var german = !string.Equals(config.Display?.Culture, "en-US", StringComparison.OrdinalIgnoreCase);
         var paragraphs = ExtractParagraphs(html);
         var dateText = sentDate.HasValue
             ? sentDate.Value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture)
@@ -66,17 +71,16 @@ public sealed class HtmlToPdfConverter
                 page.Margin(2, Unit.Centimetre);
                 page.DefaultTextStyle(text => text.FontSize(10).LineHeight(1.35f));
 
-                page.Header().Element(header => ComposeHeader(header, subject, from, to, dateText));
-
-                page.Content().PaddingTop(12).Column(column =>
+                page.Content().Column(column =>
                 {
                     column.Spacing(8);
+                    column.Item().PaddingBottom(4).Element(header => ComposeHeader(header, subject, from, to, dateText, german));
 
                     if (paragraphs.Count == 0)
                     {
                         column.Item().Text(text =>
                         {
-                            text.Span("(No content)").Italic().FontColor(Colors.Grey.Medium);
+                            text.Span(german ? "(Kein Inhalt)" : "(No content)").Italic().FontColor(Colors.Grey.Medium);
                         });
                         return;
                     }
@@ -90,18 +94,18 @@ public sealed class HtmlToPdfConverter
                 page.Footer().AlignCenter().Text(text =>
                 {
                     text.DefaultTextStyle(style => style.FontSize(8).FontColor(Colors.Grey.Medium));
-                    text.Span("Page ");
+                    text.Span(german ? "Seite " : "Page ");
                     text.CurrentPageNumber();
                     text.Span(" / ");
                     text.TotalPages();
                 });
             });
-        });
+        }).WithMetadata(new DocumentMetadata { Title = subject, Creator = Creator });
 
         return document.GeneratePdf();
     }
 
-    private static void ComposeHeader(IContainer container, string subject, string from, string to, string dateText)
+    private static void ComposeHeader(IContainer container, string subject, string from, string to, string dateText, bool german)
     {
         container.Column(column =>
         {
@@ -112,10 +116,10 @@ public sealed class HtmlToPdfConverter
                 text.Span("E-Mail").FontSize(9).SemiBold().FontColor(Colors.Grey.Darken1).LetterSpacing(0.1f);
             });
 
-            AddHeaderRow(column, "From", from);
-            AddHeaderRow(column, "To", to);
-            AddHeaderRow(column, "Date", dateText);
-            AddHeaderRow(column, "Subject", subject);
+            AddHeaderRow(column, german ? "Von" : "From", from);
+            AddHeaderRow(column, german ? "An" : "To", to);
+            AddHeaderRow(column, german ? "Datum" : "Date", dateText);
+            AddHeaderRow(column, german ? "Betreff" : "Subject", subject);
 
             column.Item().PaddingTop(6).LineHorizontal(1).LineColor(Colors.Grey.Lighten1);
         });
@@ -195,6 +199,14 @@ public sealed class HtmlToPdfConverter
                         continue;
                     }
 
+                    if (tag == "tr" && element.QuerySelector("table") is null && RowAsLine(element) is { } row)
+                    {
+                        EnsureLineBreak(builder);
+                        builder.Append(row);
+                        EnsureLineBreak(builder);
+                        continue;
+                    }
+
                     var isBlock = BlockElements.Contains(tag);
 
                     if (string.Equals(tag, "li", StringComparison.OrdinalIgnoreCase))
@@ -224,6 +236,32 @@ public sealed class HtmlToPdfConverter
                     break;
             }
         }
+    }
+
+    /// <summary>
+    /// The row of a table as one line ("Rechnungsbetrag   119,00 EUR"), so that a label stays next to its amount; null for a row that only arranges the page,
+    /// with whole paragraphs in its cells.
+    /// </summary>
+    private static string? RowAsLine(AngleSharp.Dom.IElement row)
+    {
+        var cells = new List<string>();
+        foreach (var cell in row.Children.Where(c => c.LocalName is "td" or "th"))
+        {
+            var content = new StringBuilder();
+            Walk(cell, content);
+            var text = content.ToString().Trim();
+            if (text.Contains('\n'))
+            {
+                return null;
+            }
+
+            if (text.Length > 0)
+            {
+                cells.Add(text);
+            }
+        }
+
+        return cells.Count > 1 ? string.Join("   ", cells) : null;
     }
 
     private static void AppendCollapsed(StringBuilder builder, string text)

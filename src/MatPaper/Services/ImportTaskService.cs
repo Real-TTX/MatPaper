@@ -92,6 +92,7 @@ public class ImportTaskForm
 
     // Common metadata defaults.
     public long? StorageLocationId { get; set; }
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
@@ -462,6 +463,7 @@ public sealed class ImportTaskService
             input.PostAction = fs.PostAction;
             input.MoveToPath = fs.MoveToPath;
             input.StorageLocationId = fs.StorageLocationId;
+            input.RecipientId = fs.RecipientId;
             input.CorrespondentId = fs.CorrespondentId;
             input.DocumentTypeId = fs.DocumentTypeId;
             input.ProjectId = fs.ProjectId;
@@ -487,6 +489,7 @@ public sealed class ImportTaskService
             input.SmbPostAction = smb.PostAction;
             input.SmbMoveToPath = smb.MoveToPath;
             input.StorageLocationId = smb.StorageLocationId;
+            input.RecipientId = smb.RecipientId;
             input.CorrespondentId = smb.CorrespondentId;
             input.DocumentTypeId = smb.DocumentTypeId;
             input.ProjectId = smb.ProjectId;
@@ -529,6 +532,7 @@ public sealed class ImportTaskService
             input.MailPostAction = post.Delete ? "delete" : post.Move ? "move" : "none";
             input.MailMoveToFolder = mail.MoveToFolder;
             input.StorageLocationId = mail.StorageLocationId;
+            input.RecipientId = mail.RecipientId;
             input.CorrespondentId = mail.CorrespondentId;
             input.DocumentTypeId = mail.DocumentTypeId;
             input.ProjectId = mail.ProjectId;
@@ -615,6 +619,7 @@ public sealed class ImportTaskService
         PostAction = input.PostAction,
         MoveToPath = string.IsNullOrWhiteSpace(input.MoveToPath) ? null : input.MoveToPath.Trim(),
         StorageLocationId = input.StorageLocationId,
+        RecipientId = input.RecipientId,
         CorrespondentId = input.CorrespondentId,
         DocumentTypeId = input.DocumentTypeId,
         ProjectId = input.ProjectId,
@@ -642,6 +647,7 @@ public sealed class ImportTaskService
         PostAction = input.SmbPostAction,
         MoveToPath = string.IsNullOrWhiteSpace(input.SmbMoveToPath) ? null : input.SmbMoveToPath.Trim(),
         StorageLocationId = input.StorageLocationId,
+        RecipientId = input.RecipientId,
         CorrespondentId = input.CorrespondentId,
         DocumentTypeId = input.DocumentTypeId,
         ProjectId = input.ProjectId,
@@ -683,6 +689,7 @@ public sealed class ImportTaskService
                 input.MailPostAction == "move", input.MailPostAction == "delete").Format(),
             MoveToFolder = string.IsNullOrWhiteSpace(input.MailMoveToFolder) ? null : input.MailMoveToFolder.Trim(),
             StorageLocationId = input.StorageLocationId,
+            RecipientId = input.RecipientId,
             CorrespondentId = input.CorrespondentId,
             DocumentTypeId = input.DocumentTypeId,
             ProjectId = input.ProjectId,

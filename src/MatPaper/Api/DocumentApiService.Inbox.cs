@@ -1,6 +1,7 @@
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Primitives;
 
@@ -89,14 +90,20 @@ public sealed partial class DocumentApiService
 
     /// <summary>
     /// What the picker of the browser suggests for a document: names for a new correspondent from its text, the existing correspondent the text names, and –
-    /// like "Read number" of the document page, for a person who may edit it – the archive number on a label on its first page. Nothing is saved.
+    /// like "Read number" of the document page, for a person who may edit it – the archive number on a label on its first page. For whom the document is and
+    /// why its fields have their values was found in the background and only read here. Nothing is saved.
     /// </summary>
     public async Task<SuggestionsAnswer> SuggestionsAsync(long id, CancellationToken ct)
     {
         var document = await _db.Documents.AsNoTracking()
             .Include(d => d.StorageLocation).ThenInclude(s => s!.Connection)
+            .Include(d => d.DocumentTags)
+            .Include(d => d.Recipient)
             .AccessibleTo(_user)
             .FirstOrDefaultAsync(d => d.Id == id && d.UpdateState != UpdateState.Deleted, ct) ?? throw NotFound();
+
+        // the names of the recipient stand in every letter to it: no correspondent for this one
+        IReadOnlyList<string> own = document.Recipient is { } recipient ? [recipient.Name, .. RecipientProfile.Lines(recipient.OtherNames)] : [];
 
         var known = await _db.Correspondents.AsNoTracking()
             .Where(c => c.UpdateState != UpdateState.Deleted)
@@ -104,7 +111,7 @@ public sealed partial class DocumentApiService
             .ToListAsync(ct);
         var proposed = new List<string>();
         NamedRef? existing = null;
-        foreach (var name in CorrespondentSuggester.Suggest(document.OcrText))
+        foreach (var name in CorrespondentSuggester.Suggest(document.OcrText).Where(n => !own.Any(o => CorrespondentSuggester.SameName(o, n))))
         {
             if (known.FirstOrDefault(k => CorrespondentSuggester.SameName(k.Name, name)) is { } hit)
             {
@@ -144,7 +151,42 @@ public sealed partial class DocumentApiService
             }
         }
 
-        return new SuggestionsAnswer(proposed, existing, number?.Number, number?.Prefix);
+        return new SuggestionsAnswer(proposed, existing, number?.Number, number?.Prefix,
+            document.Recipient is { } of ? new NamedRef(of.Id, of.Name) : null, await ReasonsAsync(document, ct));
+    }
+
+    /// <summary>What the fields of <paramref name="document"/> were recognised by; a document it was learned from is only named to a person who may see it.</summary>
+    private async Task<List<ReasonItem>> ReasonsAsync(Document document, CancellationToken ct)
+    {
+        // a note about a tag the document does not have says that somebody took it off: that explains nothing
+        var tags = document.DocumentTags.Select(t => RecognitionField.Tag(t.TagId)).ToHashSet();
+        var notes = RecognitionNotes.Of(document).All.Where(n => !n.Key.StartsWith("tag:", StringComparison.Ordinal) || tags.Contains(n.Key)).ToList();
+
+        var alike = notes.Where(n => n.Value.DocumentId != null).Select(n => n.Value.DocumentId!.Value).Distinct().ToList();
+        var similar = alike.Count == 0 ? [] : await _db.Documents.AsNoTracking().AccessibleTo(_user)
+            .Where(d => alike.Contains(d.Id) && d.UpdateState != UpdateState.Deleted)
+            .Select(d => new NamedRef(d.Id, d.Title))
+            .ToDictionaryAsync(d => d.Id, ct);
+        var givers = notes.Where(n => n.Value.RecipientId != null).Select(n => n.Value.RecipientId!.Value).Distinct().ToList();
+        var recipients = givers.Count == 0 ? [] : await _db.Recipients.AsNoTracking()
+            .Where(r => givers.Contains(r.Id))
+            .Select(r => new NamedRef(r.Id, r.Name))
+            .ToDictionaryAsync(r => r.Id, ct);
+
+        return notes.Select(n => new ReasonItem
+        {
+            Field = n.Key,
+            Source = n.Value.Source,
+            Kind = n.Value.Kind,
+            Value = n.Value.Value,
+            Unsure = n.Value.Unsure,
+            Confirmed = n.Value.Confirmed,
+            Count = n.Value.Count,
+            Percent = n.Value.Percent,
+            Identifiers = n.Value.Identifiers,
+            SimilarDocument = n.Value.DocumentId is long like ? similar.GetValueOrDefault(like) : null,
+            Recipient = n.Value.RecipientId is long giver ? recipients.GetValueOrDefault(giver) : null,
+        }).ToList();
     }
 
     /// <summary>
@@ -171,8 +213,8 @@ public sealed partial class DocumentApiService
     }
 
     /// <summary>
-    /// Adds the file of an upload as the browser's upload does (into the person's inbox): correspondent, type, project and tags by id or name (with
-    /// <c>createNames</c> the missing correspondents, tags – and types, by an administrator – are made), a title for a single new document, the storage location
+    /// Adds the file of an upload as the browser's upload does (into the person's inbox): correspondent, recipient, type, project and tags by id or name (with
+    /// <c>createNames</c> the missing correspondents, tags – and types, by an administrator – are made; a recipient has to exist), a title for a single new document, the storage location
     /// it is meant for and the common area.
     /// </summary>
     public async Task<(UploadAnswer Answer, bool Created)> UploadAsync(IFormCollection form, IFormFile file, CancellationToken ct)
@@ -207,18 +249,22 @@ public sealed partial class DocumentApiService
             tagIds = filter.TagIds.Where(i => i != 0).ToList();
         }
 
+        var recipientId = await RecipientIdAsync("recipient", Element(form["recipient"]), ct);
         var projectId = await ProjectIdAsync("project", Element(form["project"]), ct);
         var location = await LocationAsync(Element(form["storageLocation"]), ct);
         var title = PaperApi.Values(form["title"]).FirstOrDefault()?.Trim() is { Length: > 0 } text ? (text.Length > MaxTitle ? text[..MaxTitle] : text) : null;
 
         await using var content = file.OpenReadStream();
         var batch = await _ingest.IngestFileAsync(content, Path.GetFileName(file.FileName), location.Id, correspondentId, typeId, projectId, tagIds, _user.UserId, ct,
-            isCommon: isCommon);
+            isCommon: isCommon, recipientId: recipientId);
 
         // a title only makes sense for a single new document (as in the browser)
         if (title is not null && batch.Created == 1 && batch.Items.FirstOrDefault(i => i.Result.Status == IngestStatus.Created) is { } created)
         {
             var document = await _db.Documents.FirstAsync(d => d.Id == created.Result.DocumentId, ct);
+            var notes = RecognitionNotes.Of(document);
+            notes.Set(RecognitionField.Title, RecognitionNote.ByUser);
+            notes.SaveTo(document);
             document.Title = title;
             document.UpdateDate = DateTime.UtcNow;
             await _db.SaveChangesAsync(ct);

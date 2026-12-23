@@ -22,6 +22,7 @@ public class ExportTaskForm
     public int Retention { get; set; } = 7;
 
     // DocumentExportSettings
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
@@ -66,6 +67,7 @@ public sealed class ExportTaskService
         input.IncludeConfig = settings.IncludeConfig;
         input.IncludeDocuments = settings.IncludeDocuments;
         input.Retention = settings.Retention;
+        input.RecipientId = export.RecipientId;
         input.CorrespondentId = export.CorrespondentId;
         input.DocumentTypeId = export.DocumentTypeId;
         input.ProjectId = export.ProjectId;
@@ -134,6 +136,7 @@ public sealed class ExportTaskService
             ? TaskSettingsJson.Write(new DocumentExportSettings
             {
                 TagIds = tagIds.Distinct().ToList(),
+                RecipientId = input.RecipientId,
                 CorrespondentId = input.CorrespondentId,
                 DocumentTypeId = input.DocumentTypeId,
                 ProjectId = input.ProjectId,

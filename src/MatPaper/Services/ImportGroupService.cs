@@ -14,6 +14,7 @@ public class ImportGroupForm
     public long? OwnerUserId { get; set; }
     public bool IsCommon { get; set; }
     public bool SkipInbox { get; set; }
+    public long? RecipientId { get; set; }
     public long? ProjectId { get; set; }
 
     /// <summary>What every rule reads from (an <see cref="ImportTaskType"/>), or null: each rule has its own source.</summary>
@@ -62,6 +63,7 @@ public sealed class ImportGroupService
         input.OwnerUserId = group.OwnerUserId;
         input.IsCommon = group.IsCommon;
         input.SkipInbox = group.SkipInbox;
+        input.RecipientId = group.RecipientId;
         input.ProjectId = group.ProjectId;
         input.SourceType = group.SourceType is ImportTaskType st ? (int)st : null;
         input.MailConnectionId = group.SourceType is ImportTaskType.Imap or ImportTaskType.Pop3 ? group.SourceConnectionId : null;
@@ -149,6 +151,7 @@ public sealed class ImportGroupService
         group.OwnerUserId = input.OwnerUserId;
         group.IsCommon = input.IsCommon;
         group.SkipInbox = input.SkipInbox;
+        group.RecipientId = input.RecipientId;
         group.ProjectId = input.ProjectId;
         group.SourceType = input.SourceType is int sourceValue ? (ImportTaskType)sourceValue : null;
         group.SourceConnectionId = group.SourceType switch

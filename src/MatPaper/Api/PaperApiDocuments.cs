@@ -34,7 +34,7 @@ public static class PaperApiDocuments
             .AddOpenApiOperationTransformer(UploadBody)
             .Produces<UploadAnswer>(StatusCodes.Status201Created)
             .Produces<UploadAnswer>()
-            .WithSummary("Add a document (multipart: file; optional title, correspondent, type, tag, project by id or name, storageLocation, isCommon, createNames). It lands in the inbox.");
+            .WithSummary("Add a document (multipart: file; optional title, correspondent, recipient, type, tag, project by id or name, storageLocation, isCommon, createNames). It lands in the inbox.");
 
         api.MapPost("/documents/{id:long}/analyze", async (long id, HttpRequest request, DocumentApiService documents, CancellationToken ct) =>
                 await documents.AnalyzeAsync(id, (await OptionalBodyAsync<AnalyzeInput>(request, ct))?.Overwrite ?? false, ct))
@@ -46,7 +46,7 @@ public static class PaperApiDocuments
             .WithSummary("Start the text recognition of a found file nobody started yet (processing: deferred), as the inbox's \"Analyze\"; the answer is the document.");
 
         api.MapGet("/documents/{id:long}/suggestions", async (long id, DocumentApiService documents, CancellationToken ct) => await documents.SuggestionsAsync(id, ct))
-            .WithSummary("What the text suggests: names of new correspondents, the existing correspondent it names, the archive number on a label (nothing is saved).");
+            .WithSummary("What the text suggests: names of new correspondents, the existing correspondent it names, the archive number on a label, for whom the document is and what its fields were recognised by (nothing is saved).");
 
         api.MapPost("/documents/{id:long}/restore", async (long id, DocumentApiService documents, CancellationToken ct) => await documents.RestoreAsync(id, ct))
             .WithSummary("Take a document out of the bin (its owner or an administrator); an archive number another document holds now is dropped. The answer is the document.");
@@ -89,7 +89,7 @@ public static class PaperApiDocuments
         MapNames(api);
     }
 
-    /// <summary>Correspondents, tags, document types and projects: listed with every field, made (201), changed and deleted (204).</summary>
+    /// <summary>Correspondents, recipients, tags, document types and projects: listed with every field, made (201), changed and deleted (204).</summary>
     private static void MapNames(RouteGroupBuilder api)
     {
         api.MapGet("/correspondents", async (NameApiService names, CancellationToken ct) => await names.CorrespondentsAsync(null, ct))
@@ -108,6 +108,23 @@ public static class PaperApiDocuments
             })
             .Produces(StatusCodes.Status204NoContent)
             .WithSummary("Delete a correspondent.");
+
+        api.MapGet("/recipients", async (NameApiService names, CancellationToken ct) => await names.RecipientsAsync(null, ct))
+            .WithSummary("The recipients (for whom documents are) and how many documents of the archive the person sees are for each; an administrator also gets what they are recognised by and their presets.");
+        api.MapPost("/recipients", async (RecipientChange change, NameApiService names, CancellationToken ct) =>
+                Results.Json(await names.SaveRecipientAsync(null, change, ct), statusCode: StatusCodes.Status201Created))
+            .Produces<RecipientItem>(StatusCodes.Status201Created)
+            .WithSummary("Make a recipient (administrators, a key that may write; the name is unique, and so is every VAT ID, tax number, IBAN and mail address).");
+        api.MapPatch("/recipients/{id:long}", async (long id, RecipientChange change, NameApiService names, CancellationToken ct) =>
+                await names.SaveRecipientAsync(id, change, ct))
+            .WithSummary("Change a recipient (administrators): what is sent changes, a list replaces the one before; the documents keep it.");
+        api.MapDelete("/recipients/{id:long}", async (long id, NameApiService names, CancellationToken ct) =>
+            {
+                await names.DeleteRecipientAsync(id, ct);
+                return Results.NoContent();
+            })
+            .Produces(StatusCodes.Status204NoContent)
+            .WithSummary("Delete a recipient (administrators).");
 
         api.MapGet("/tags", async (NameApiService names, CancellationToken ct) => await names.TagsAsync(null, ct))
             .WithSummary("The tags with their colour and how many documents of the archive the person sees carry each.");
@@ -204,6 +221,7 @@ public static class PaperApiDocuments
                             ["file"] = new Microsoft.OpenApi.OpenApiSchema { Type = Microsoft.OpenApi.JsonSchemaType.String, Format = "binary", Description = "A PDF, an image, an XRechnung XML or a ZIP of them." },
                             ["title"] = Text("The title of a single new document."),
                             ["correspondent"] = Text("By name or id."),
+                            ["recipient"] = Text("For whom the document is, by name or id (never made)."),
                             ["type"] = Text("The document type by name or id."),
                             ["tag"] = new Microsoft.OpenApi.OpenApiSchema
                             {

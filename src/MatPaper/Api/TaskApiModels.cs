@@ -109,6 +109,7 @@ public sealed record ImportTaskAnswer : ImportTaskItem
 
     /// <summary>null = the default location (in a group: the group's).</summary>
     public NamedRef? StorageLocation { get; init; }
+    public NamedRef? Recipient { get; init; }
     public NamedRef? Correspondent { get; init; }
     public NamedRef? DocumentType { get; init; }
     public NamedRef? Project { get; init; }
@@ -208,6 +209,7 @@ public sealed record ImportTaskInput
     public string? Cron { get; init; }
     public long? GroupId { get; init; }
     public long? StorageLocationId { get; init; }
+    public long? RecipientId { get; init; }
     public long? CorrespondentId { get; init; }
     public long? DocumentTypeId { get; init; }
     public long? ProjectId { get; init; }
@@ -322,6 +324,7 @@ public sealed record ImportGroupAnswer
     public NamedRef? Owner { get; init; }
     public bool IsCommon { get; init; }
     public bool SkipInbox { get; init; }
+    public NamedRef? Recipient { get; init; }
     public NamedRef? Project { get; init; }
     public IReadOnlyList<NamedRef> Tags { get; init; } = [];
     public IReadOnlyList<ImportGroupRule> Rules { get; init; } = [];
@@ -340,6 +343,7 @@ public sealed record ImportGroupInput
     public long? OwnerUserId { get; init; }
     public bool? IsCommon { get; init; }
     public bool? SkipInbox { get; init; }
+    public long? RecipientId { get; init; }
     public long? ProjectId { get; init; }
     public IReadOnlyList<long>? TagIds { get; init; }
 }
@@ -389,6 +393,7 @@ public sealed record BackupAnswer(string TargetPath, bool IncludeConfig, bool In
 public sealed record DocumentExportAnswer
 {
     public IReadOnlyList<NamedRef> Tags { get; init; } = [];
+    public NamedRef? Recipient { get; init; }
     public NamedRef? Correspondent { get; init; }
     public NamedRef? DocumentType { get; init; }
     public NamedRef? Project { get; init; }
@@ -417,6 +422,7 @@ public sealed record BackupInput(string? TargetPath, bool? IncludeConfig, bool? 
 public sealed record DocumentExportInput
 {
     public IReadOnlyList<long>? TagIds { get; init; }
+    public long? RecipientId { get; init; }
     public long? CorrespondentId { get; init; }
     public long? DocumentTypeId { get; init; }
     public long? ProjectId { get; init; }

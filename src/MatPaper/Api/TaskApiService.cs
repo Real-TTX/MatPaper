@@ -214,6 +214,7 @@ public sealed class TaskApiService
         fields.Text("cron", v => form.CronExpression = v);
         fields.Id("groupId", RefKind.Group, v => form.GroupId = v);
         fields.Id("storageLocationId", RefKind.StorageLocation, v => form.StorageLocationId = v);
+        fields.Id("recipientId", RefKind.Recipient, v => form.RecipientId = v);
         fields.Id("correspondentId", RefKind.Correspondent, v => form.CorrespondentId = v);
         fields.Id("documentTypeId", RefKind.DocumentType, v => form.DocumentTypeId = v);
         fields.Id("projectId", RefKind.Project, v => form.ProjectId = v);
@@ -344,7 +345,7 @@ public sealed class TaskApiService
         var item = ImportItem(rule, await ImportContextAsync([rule], ct));
         var form = new ImportTaskForm();
         var tagIds = ImportTaskService.Load(rule, form);
-        var names = await NamesAsync(ct, (RefKind.StorageLocation, [form.StorageLocationId]), (RefKind.Correspondent, [form.CorrespondentId]),
+        var names = await NamesAsync(ct, (RefKind.StorageLocation, [form.StorageLocationId]), (RefKind.Recipient, [form.RecipientId]), (RefKind.Correspondent, [form.CorrespondentId]),
             (RefKind.DocumentType, [form.DocumentTypeId]), (RefKind.Project, [form.ProjectId]), (RefKind.User, [form.OwnerUserId]),
             (RefKind.Tag, tagIds.Select(t => (long?)t).ToArray()), (RefKind.Connection, [form.MailConnectionId, form.SmbConnectionId]));
 
@@ -401,6 +402,7 @@ public sealed class TaskApiService
             HasSyncState = !string.IsNullOrWhiteSpace(rule.SyncState),
             DocumentCount = await _db.Documents.CountAsync(d => d.ImportTaskId == rule.Id && d.UpdateState != UpdateState.Deleted, ct),
             StorageLocation = names.Ref(RefKind.StorageLocation, form.StorageLocationId),
+            Recipient = names.Ref(RefKind.Recipient, form.RecipientId),
             Correspondent = names.Ref(RefKind.Correspondent, form.CorrespondentId),
             DocumentType = names.Ref(RefKind.DocumentType, form.DocumentTypeId),
             Project = names.Ref(RefKind.Project, form.ProjectId),
@@ -574,6 +576,7 @@ public sealed class TaskApiService
         fields.Id("ownerUserId", RefKind.User, v => form.OwnerUserId = v);
         fields.Bool("isCommon", v => form.IsCommon = v);
         fields.Bool("skipInbox", v => form.SkipInbox = v);
+        fields.Id("recipientId", RefKind.Recipient, v => form.RecipientId = v);
         fields.Id("projectId", RefKind.Project, v => form.ProjectId = v);
         fields.Ids("tagIds", RefKind.Tag, v => tags = v);
 
@@ -630,7 +633,7 @@ public sealed class TaskApiService
         var groupRuns = await LastRunsAsync(TaskRunKind.ImportGroup, [group.Id], ct);
         var tagIds = ImportGroupDefaults.ParseTagIds(group.TagIds);
         var names = await NamesAsync(ct, (RefKind.StorageLocation, [group.StorageLocationId]), (RefKind.User, [group.OwnerUserId]),
-            (RefKind.Project, [group.ProjectId]), (RefKind.Tag, tagIds.Select(t => (long?)t).ToArray()), (RefKind.Connection, [group.SourceConnectionId]));
+            (RefKind.Recipient, [group.RecipientId]), (RefKind.Project, [group.ProjectId]), (RefKind.Tag, tagIds.Select(t => (long?)t).ToArray()), (RefKind.Connection, [group.SourceConnectionId]));
 
         return new ImportGroupAnswer
         {
@@ -654,6 +657,7 @@ public sealed class TaskApiService
             Owner = names.Ref(RefKind.User, group.OwnerUserId),
             IsCommon = group.IsCommon,
             SkipInbox = group.SkipInbox,
+            Recipient = names.Ref(RefKind.Recipient, group.RecipientId),
             Project = names.Ref(RefKind.Project, group.ProjectId),
             Tags = tagIds.Select(t => names.Ref(RefKind.Tag, t)).OfType<NamedRef>().ToList(),
             Rules = rules.Select(r => new ImportGroupRule(r.Id, r.Name, ImportTypeName(r.Type), r.IsEnabled, r.Priority, ruleRuns.GetValueOrDefault(r.Id))).ToList(),
@@ -703,12 +707,13 @@ public sealed class TaskApiService
         }
         else
         {
-            var names = await NamesAsync(ct, (RefKind.Tag, tagIds.Select(t => (long?)t).ToArray()), (RefKind.Correspondent, [form.CorrespondentId]),
+            var names = await NamesAsync(ct, (RefKind.Tag, tagIds.Select(t => (long?)t).ToArray()), (RefKind.Recipient, [form.RecipientId]), (RefKind.Correspondent, [form.CorrespondentId]),
                 (RefKind.DocumentType, [form.DocumentTypeId]), (RefKind.Project, [form.ProjectId]), (RefKind.User, [form.OwnerUserId]),
                 (RefKind.StorageLocation, [form.SourceLocationId, form.TargetLocationId]));
             export = new DocumentExportAnswer
             {
                 Tags = tagIds.Select(t => names.Ref(RefKind.Tag, t)).OfType<NamedRef>().ToList(),
+                Recipient = names.Ref(RefKind.Recipient, form.RecipientId),
                 Correspondent = names.Ref(RefKind.Correspondent, form.CorrespondentId),
                 DocumentType = names.Ref(RefKind.DocumentType, form.DocumentTypeId),
                 Project = names.Ref(RefKind.Project, form.ProjectId),
@@ -755,6 +760,7 @@ public sealed class TaskApiService
         if (fields.Object("export") is { } export)
         {
             export.Ids("tagIds", RefKind.Tag, v => tags = v);
+            export.Id("recipientId", RefKind.Recipient, v => form.RecipientId = v);
             export.Id("correspondentId", RefKind.Correspondent, v => form.CorrespondentId = v);
             export.Id("documentTypeId", RefKind.DocumentType, v => form.DocumentTypeId = v);
             export.Id("projectId", RefKind.Project, v => form.ProjectId = v);
@@ -1337,6 +1343,7 @@ public sealed class TaskApiService
             {
                 RefKind.Group => await _db.ImportGroups.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
                 RefKind.StorageLocation => await _db.StorageLocations.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
+                RefKind.Recipient => await _db.Recipients.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
                 RefKind.Correspondent => await _db.Correspondents.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
                 RefKind.DocumentType => await _db.DocumentTypes.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
                 RefKind.Project => await _db.Projects.AnyAsync(x => x.Id == id && x.UpdateState != UpdateState.Deleted, ct),
@@ -1370,6 +1377,7 @@ public sealed class TaskApiService
             IEnumerable<(long Id, string Name)> rows = kind switch
             {
                 RefKind.StorageLocation => (await _db.StorageLocations.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct)).Select(x => (x.Id, x.Name)),
+                RefKind.Recipient => (await _db.Recipients.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct)).Select(x => (x.Id, x.Name)),
                 RefKind.Correspondent => (await _db.Correspondents.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct)).Select(x => (x.Id, x.Name)),
                 RefKind.DocumentType => (await _db.DocumentTypes.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct)).Select(x => (x.Id, x.Name)),
                 RefKind.Project => (await _db.Projects.AsNoTracking().Where(x => ids.Contains(x.Id)).Select(x => new { x.Id, x.Name }).ToListAsync(ct)).Select(x => (x.Id, x.Name)),
@@ -1406,6 +1414,7 @@ internal enum RefKind
     None,
     Group,
     StorageLocation,
+    Recipient,
     Correspondent,
     DocumentType,
     Project,

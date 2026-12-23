@@ -4,6 +4,7 @@ using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using MatPlatform;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
@@ -21,7 +22,7 @@ public sealed class ApiException(int status, string field, string message) : Mod
 }
 
 /// <summary>
-/// A filter as the API and the MCP server take it: correspondents, types, tags and projects by id <em>or</em> by name (so a consumer can be
+/// A filter as the API and the MCP server take it: correspondents, recipients, types, tags and projects by id <em>or</em> by name (so a consumer can be
 /// set up with "the tag Finanzamt" instead of an id it would have to look up), dates as days.
 /// </summary>
 public sealed record ApiFilter
@@ -29,6 +30,7 @@ public sealed record ApiFilter
     /// <summary>Full-text search (the words of the document, its title; an archive number).</summary>
     public string? Q { get; init; }
     public IReadOnlyList<string> Correspondent { get; init; } = [];
+    public IReadOnlyList<string> Recipient { get; init; } = [];
     public IReadOnlyList<string> Type { get; init; } = [];
     public IReadOnlyList<string> Tag { get; init; } = [];
 
@@ -85,12 +87,14 @@ public sealed partial class DocumentApiService
     private readonly IHttpContextAccessor _http;
     private readonly IStringLocalizer<SharedResource> _l;
     private readonly LearnedSuggestions _learned;
+    private readonly RecipientPresets _presets;
 
     public DocumentApiService(
         AppDbContext db, CurrentUser user, AppConfig config, DocumentFilingService filing, DocumentStorageService storage, DocumentActions actions,
         DocumentProcessingQueue queue, ShareLinkService shareLinks, ArchiveNumberService numbers, DocumentIngestService ingest, MatPlatformSettings platform,
-        IHttpContextAccessor http, IStringLocalizer<SharedResource> l, LearnedSuggestions learned)
+        IHttpContextAccessor http, IStringLocalizer<SharedResource> l, LearnedSuggestions learned, RecipientPresets presets)
     {
+        _presets = presets;
         _learned = learned;
         _db = db;
         _storage = storage;
@@ -161,6 +165,8 @@ public sealed partial class DocumentApiService
 
         var correspondents = await IdsAsync("correspondent", input.Correspondent,
             _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted).Select(c => new NamedRef(c.Id, c.Name)), ct);
+        var recipients = await IdsAsync("recipient", input.Recipient,
+            _db.Recipients.Where(r => r.UpdateState != UpdateState.Deleted).Select(r => new NamedRef(r.Id, r.Name)), ct);
         var types = await IdsAsync("type", input.Type,
             _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)), ct);
         var tags = await IdsAsync("tag", input.Tag,
@@ -172,6 +178,7 @@ public sealed partial class DocumentApiService
         {
             Search = string.IsNullOrWhiteSpace(input.Q) ? null : input.Q.Trim(),
             CorrespondentIds = correspondents,
+            RecipientIds = recipients,
             DocumentTypeIds = types,
             TagIds = tagMatch == "any" ? tags : [],
             AllTagIds = tagMatch == "all" ? tags : [],
@@ -271,7 +278,10 @@ public sealed partial class DocumentApiService
         return document;
     }
 
-    /// <summary>Changes amounts, invoice number, due date and tags of a document (a key that may write, a person who may edit it).</summary>
+    /// <summary>
+    /// Changes a document (a key that may write, a person who may edit it). What the request changes is the person's from then on: the recognition leaves it
+    /// alone (<see cref="RecognitionNotes"/>).
+    /// </summary>
     public async Task<DocumentItem> ChangeAsync(long id, DocumentChange change, CancellationToken ct)
     {
         var document = await EditableAsync(id, ct);
@@ -306,6 +316,9 @@ public sealed partial class DocumentApiService
                 L("A storage location is taken when the document is confirmed (review: reviewed) or while its file waits in the staging area."));
         }
 
+        var notes = RecognitionNotes.Of(document);
+        var amounts = (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency);
+        var (dueDate, invoiceNumber) = (document.DueDate, document.InvoiceNumber);
         if (change.ClearAmounts)
         {
             document.GrossAmount = document.NetAmount = document.TaxAmount = null;
@@ -339,6 +352,15 @@ public sealed partial class DocumentApiService
             document.InvoiceNumber = string.IsNullOrWhiteSpace(change.InvoiceNumber) ? null : change.InvoiceNumber.Trim();
         }
 
+        notes.Decided(RecognitionField.Amount,
+            change.ClearAmounts || amounts != (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency), confirm: false);
+        notes.Decided(RecognitionField.DueDate, change.ClearAmounts || dueDate != document.DueDate, confirm: false);
+        notes.Decided(RecognitionField.Number, invoiceNumber != document.InvoiceNumber, confirm: false);
+
+        // With another recipient, what the same request says about tags, project and location is said for it: the presets leave that alone.
+        var recipientId = change.Recipient.ValueKind == JsonValueKind.Undefined ? document.RecipientId : await RecipientIdAsync("recipient", change.Recipient, ct);
+        var recipientChanged = recipientId != document.RecipientId;
+
         var now = DateTime.UtcNow;
         if (change.AddTags is { Count: > 0 } || change.RemoveTags is { Count: > 0 })
         {
@@ -358,9 +380,15 @@ public sealed partial class DocumentApiService
             {
                 document.DocumentTags.Remove(link);
                 _db.DocumentTags.Remove(link);
+                notes.Set(RecognitionField.Tag(link.TagId), RecognitionNote.ByUser);
             }
 
             var have = document.DocumentTags.Select(dt => dt.TagId).ToHashSet();
+            foreach (var tagId in recipientChanged ? add.Union(remove) : add.Except(have))
+            {
+                notes.Set(RecognitionField.Tag(tagId), RecognitionNote.ByUser);
+            }
+
             foreach (var tagId in add.Where(t => !have.Contains(t) && !remove.Contains(t)))
             {
                 document.DocumentTags.Add(new DocumentTag
@@ -375,12 +403,33 @@ public sealed partial class DocumentApiService
             }
         }
 
-        var moveFile = await ApplyFilingAsync(document, change, now, ct);
+        var moveFile = await ApplyFilingAsync(document, change, notes, recipientChanged, ct);
 
         // a staged file only remembers where it is meant to go (the document page does the same)
-        if (location.Given && review != "reviewed")
+        if (location.Given)
         {
-            document.StorageLocationId = location.Id;
+            notes.Decided(RecognitionField.Location, recipientChanged || location.Id != document.StorageLocationId, confirm: false);
+            if (review != "reviewed")
+            {
+                document.StorageLocationId = location.Id;
+            }
+        }
+
+        if (recipientChanged)
+        {
+            notes.Decided(RecognitionField.Recipient, changed: true, confirm: false);
+            document.RecipientId = recipientId;
+            moveFile = true;
+            if (document.ReviewState == ReviewState.Pending)
+            {
+                await _presets.ApplyAsync(document, recipientId, notes, _user.UserId, ct);
+            }
+        }
+
+        notes.SaveTo(document);
+        if (TouchesFiling(change) || review == "reviewed")
+        {
+            document.IsAutoFiled = false; // a person looked at it: it is a lesson from now on
         }
 
         document.UpdateState = UpdateState.Updated;
@@ -404,15 +453,20 @@ public sealed partial class DocumentApiService
             throw new ApiException(409, "archiveSerialNumber", "Another document has this archive number.");
         }
 
-        await ApplyReviewAsync(document, review, location.Given ? location.Id : null, refile, ct);
+        await ApplyReviewAsync(document, review, location.Given ? location.Id : null, refile, change.Recipient.ValueKind != JsonValueKind.Undefined, ct);
         return await GetAsync(id, ct);
     }
+
+    /// <summary>The change says what the document is, not only what a program keeps on it (amounts, tags).</summary>
+    private static bool TouchesFiling(DocumentChange change)
+        => change.Title is not null || change.Date.ValueKind != JsonValueKind.Undefined || change.Correspondent.ValueKind != JsonValueKind.Undefined
+            || change.Recipient.ValueKind != JsonValueKind.Undefined || change.Type.ValueKind != JsonValueKind.Undefined || change.Project.ValueKind != JsonValueKind.Undefined;
 
     /// <summary>
     /// Title, date, correspondent, type, project and archive number of a change (what is sent); true when one of them changed what the path of a filed
     /// file is made of. Names that do not exist are made when the change asks for it (document types only by an administrator, as in the browser).
     /// </summary>
-    private async Task<bool> ApplyFilingAsync(Document document, DocumentChange change, DateTime now, CancellationToken ct)
+    private async Task<bool> ApplyFilingAsync(Document document, DocumentChange change, RecognitionNotes notes, bool recipientChanged, CancellationToken ct)
     {
         var refile = false;
         if (change.Title is not null)
@@ -424,6 +478,7 @@ public sealed partial class DocumentApiService
             }
 
             refile |= title != document.Title;
+            notes.Decided(RecognitionField.Title, title != document.Title, confirm: false);
             document.Title = title;
         }
 
@@ -438,6 +493,7 @@ public sealed partial class DocumentApiService
             }
 
             refile |= date != document.DocumentDate;
+            notes.Decided(RecognitionField.Date, date != document.DocumentDate, confirm: false);
             document.DocumentDate = date;
         }
 
@@ -445,6 +501,7 @@ public sealed partial class DocumentApiService
         {
             var id = await CorrespondentIdAsync("correspondent", change.Correspondent, change.CreateNames, ct);
             refile |= id != document.CorrespondentId;
+            notes.Decided(RecognitionField.Correspondent, id != document.CorrespondentId, confirm: false);
             document.CorrespondentId = id;
         }
 
@@ -452,12 +509,15 @@ public sealed partial class DocumentApiService
         {
             var id = await TypeIdAsync("type", change.Type, change.CreateNames, ct);
             refile |= id != document.DocumentTypeId;
+            notes.Decided(RecognitionField.Type, id != document.DocumentTypeId, confirm: false);
             document.DocumentTypeId = id;
         }
 
         if (change.Project.ValueKind != JsonValueKind.Undefined)
         {
-            document.ProjectId = await ProjectIdAsync("project", change.Project, ct);
+            var id = await ProjectIdAsync("project", change.Project, ct);
+            notes.Decided(RecognitionField.Project, recipientChanged || id != document.ProjectId, confirm: false);
+            document.ProjectId = id;
         }
 
         var range = RangePrefix("archiveNumberPrefix", change.ArchiveNumberPrefix);
@@ -489,9 +549,10 @@ public sealed partial class DocumentApiService
     /// <summary>
     /// <c>reviewed</c>: the inbox's "Confirm" (filed into <paramref name="storageLocationId"/> or its target, a found file kept or moved by the template; a
     /// found file nobody read yet gets its text recognition now); <c>pending</c>: back into the inbox, also an ignored one (the file stays where it is);
-    /// <c>ignored</c>: waved away, as in the inbox.
+    /// <c>ignored</c>: waved away, as in the inbox. Confirming confirms what was recognised, the recipient only when the request names it
+    /// (<paramref name="namesRecipient"/>): a client that does not know recipients has shown nobody whom the document was given to.
     /// </summary>
-    private async Task ApplyReviewAsync(Document document, string? review, long? storageLocationId, bool refile, CancellationToken ct)
+    private async Task ApplyReviewAsync(Document document, string? review, long? storageLocationId, bool refile, bool namesRecipient, CancellationToken ct)
     {
         switch (review)
         {
@@ -510,6 +571,13 @@ public sealed partial class DocumentApiService
                     throw new ApiException(409, "review", "The document is still being processed – confirm it again in a moment.");
                 }
 
+                var notes = RecognitionNotes.Of(document);
+                foreach (var field in notes.All.Keys.Where(f => namesRecipient || f != RecognitionField.Recipient).ToList())
+                {
+                    notes.Decided(field, changed: false, confirm: true);
+                }
+
+                notes.SaveTo(document);
                 var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct);
                 if (!result.Success)
                 {
@@ -618,6 +686,10 @@ public sealed partial class DocumentApiService
         => NameIdAsync<Correspondent>(field, value, _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted).Select(c => new NamedRef(c.Id, c.Name)),
             create ? name => new Correspondent { Name = name, UpdateState = UpdateState.Created } : null, null, ct);
 
+    /// <summary>A recipient by name or id; it is never made on the way (administrators make them under <c>/recipients</c>).</summary>
+    private Task<long?> RecipientIdAsync(string field, JsonElement value, CancellationToken ct)
+        => NameIdAsync<Recipient>(field, value, _db.Recipients.Where(r => r.UpdateState != UpdateState.Deleted).Select(r => new NamedRef(r.Id, r.Name)), null, null, ct);
+
     /// <summary>A document type by name or id; only an administrator makes an unknown one (System → Document types), anybody else gets a 403.</summary>
     private Task<long?> TypeIdAsync(string field, JsonElement value, bool create, CancellationToken ct)
         => NameIdAsync<DocumentType>(field, value, _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).Select(t => new NamedRef(t.Id, t.Name)),
@@ -669,6 +741,9 @@ public sealed partial class DocumentApiService
 
     public Task<List<NamedRef>> CorrespondentsAsync(CancellationToken ct)
         => _db.Correspondents.AsNoTracking().Where(c => c.UpdateState != UpdateState.Deleted).OrderBy(c => c.Name).Select(c => new NamedRef(c.Id, c.Name)).ToListAsync(ct);
+
+    public Task<List<NamedRef>> RecipientsAsync(CancellationToken ct)
+        => _db.Recipients.AsNoTracking().Where(r => r.UpdateState != UpdateState.Deleted).OrderBy(r => r.Name).Select(r => new NamedRef(r.Id, r.Name)).ToListAsync(ct);
 
     public Task<List<NamedRef>> DocumentTypesAsync(CancellationToken ct)
         => _db.DocumentTypes.AsNoTracking().Where(t => t.UpdateState != UpdateState.Deleted).OrderBy(t => t.Name).Select(t => new NamedRef(t.Id, t.Name)).ToListAsync(ct);
@@ -753,7 +828,7 @@ public sealed partial class DocumentApiService
     /// <summary>What a list needs of a document, without its text.</summary>
     private sealed record Row(
         long Id, string Title, DateTime? DocumentDate, DateTime CreateDate, DateTime UpdateDate,
-        NamedRef? Correspondent, NamedRef? DocumentType, NamedRef? Project, List<TagRef> Tags,
+        NamedRef? Correspondent, NamedRef? Recipient, NamedRef? DocumentType, NamedRef? Project, List<TagRef> Tags,
         ReviewState ReviewState, long? ArchiveSerialNumber, string? ArchiveNumberPrefix, string OriginalFileName, long FileSize, int PageCount, string? ContentHash,
         string? InvoiceNumber, decimal? NetAmount, decimal? TaxAmount, decimal? GrossAmount, string? Currency, DateTime? DueDate,
         bool IsEInvoice, bool HasEInvoiceXml, string? SellerVatId, string? SellerIban, string? BuyerName, string? BuyerReference,
@@ -763,6 +838,7 @@ public sealed partial class DocumentApiService
         => query.Select(d => new Row(
             d.Id, d.Title, d.DocumentDate, d.CreateDate, d.UpdateDate,
             d.Correspondent != null ? new NamedRef(d.Correspondent.Id, d.Correspondent.Name) : null,
+            d.Recipient != null ? new NamedRef(d.Recipient.Id, d.Recipient.Name) : null,
             d.DocumentType != null ? new NamedRef(d.DocumentType.Id, d.DocumentType.Name) : null,
             d.Project != null ? new NamedRef(d.Project.Id, d.Project.Name) : null,
             d.DocumentTags.Where(t => t.Tag != null).OrderBy(t => t.Tag!.Name).Select(t => new TagRef(t.Tag!.Id, t.Tag.Name, t.Tag.Color)).ToList(),
@@ -799,6 +875,7 @@ public sealed partial class DocumentApiService
         Added = DateTime.SpecifyKind(r.CreateDate, DateTimeKind.Utc),
         Modified = DateTime.SpecifyKind(r.UpdateDate > r.CreateDate ? r.UpdateDate : r.CreateDate, DateTimeKind.Utc),
         Correspondent = r.Correspondent,
+        Recipient = r.Recipient,
         DocumentType = r.DocumentType,
         Project = r.Project,
         Tags = r.Tags,

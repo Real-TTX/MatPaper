@@ -696,7 +696,7 @@ public sealed class PaperApiClientTests(PaperFactory site) : IClassFixture<Paper
                      "/api/v1/documents/removed", "/api/v1/documents/{id}/analyze", "/api/v1/documents/{id}/process", "/api/v1/documents/{id}/suggestions",
                      "/api/v1/documents/{id}/restore", "/api/v1/documents/{id}/share-links", "/api/v1/share-links/{id}", "/api/v1/storage-locations",
                      "/api/v1/blocklist", "/api/v1/blocklist/{id}", "/api/v1/archive-numbers/next", "/api/v1/correspondents/{id}", "/api/v1/tags/{id}",
-                     "/api/v1/document-types/{id}", "/api/v1/projects/{id}",
+                     "/api/v1/document-types/{id}", "/api/v1/projects/{id}", "/api/v1/recipients", "/api/v1/recipients/{id}",
                  })
         {
             Assert.Contains($"\"{path}\"", text);

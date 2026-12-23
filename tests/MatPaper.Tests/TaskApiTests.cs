@@ -19,7 +19,7 @@ namespace MatPaper.Tests;
 /// </summary>
 public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory>
 {
-    private sealed record Seeded(string AdminWrite, string AdminRead, string AliceWrite, long AdminId, long Tag, long Correspondent, long Location);
+    private sealed record Seeded(string AdminWrite, string AdminRead, string AliceWrite, long AdminId, long Tag, long Correspondent, long Location, long Recipient);
 
     private static Seeded? _seeded;
     private static string? _seededFor;
@@ -49,7 +49,8 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
                 Name = "Archiv", Kind = StorageKind.Local, RootPath = Path.Combine(site.DataFolder, "archiv"), PathTemplate = "{Year}/{Title}",
                 CreateDate = now, UpdateDate = now, UpdateState = UpdateState.Created,
             };
-            db.AddRange(tag, correspondent, location);
+            var recipient = new Recipient { Name = "Firma A GmbH", CreateDate = now, UpdateDate = now, UpdateState = UpdateState.Created };
+            db.AddRange(tag, correspondent, location, recipient);
 
             string Key(long userId, string name, bool write)
             {
@@ -64,7 +65,7 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
             await db.SaveChangesAsync();
 
             _seededFor = site.DatabaseName;
-            return _seeded = new Seeded(adminWrite, adminRead, aliceWrite, admin.Id, tag.Id, correspondent.Id, location.Id);
+            return _seeded = new Seeded(adminWrite, adminRead, aliceWrite, admin.Id, tag.Id, correspondent.Id, location.Id, recipient.Id);
         }
         finally
         {
@@ -423,7 +424,7 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         var client = Client(s.AdminWrite);
         var created = await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/imports", new
         {
-            name = "Scanner", type = "filesystem", cron = "0 8 * * *", storageLocationId = s.Location, correspondentId = s.Correspondent,
+            name = "Scanner", type = "filesystem", cron = "0 8 * * *", storageLocationId = s.Location, recipientId = s.Recipient, correspondentId = s.Correspondent,
             tagIds = new[] { s.Tag }, ownerUserId = s.AdminId, skipInbox = true, lookbackMode = "date", lookbackDate = "2026-01-01", maxPerRun = 5,
             filesystem = new { sourcePath = "/scans", pattern = "*.pdf", recursive = true, postAction = "move", moveToPath = "/scans/done" },
         }), HttpStatusCode.Created);
@@ -432,6 +433,7 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         Assert.True(created.GetProperty("enabled").GetBoolean());
         Assert.Equal("Archiv", created.GetProperty("storageLocation").GetProperty("name").GetString());
         Assert.Equal("Stadtwerke", created.GetProperty("correspondent").GetProperty("name").GetString());
+        Assert.Equal("Firma A GmbH", created.GetProperty("recipient").GetProperty("name").GetString());
         Assert.Equal("Finanzamt", created.GetProperty("tags")[0].GetProperty("name").GetString());
         Assert.Equal("Administrator", created.GetProperty("owner").GetProperty("name").GetString());
         Assert.Equal("2026-01-01", created.GetProperty("lookbackDate").GetString());
@@ -444,6 +446,8 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         var patched = await JsonAsync(await Patch(client, $"/api/v1/tasks/imports/{id}", new { enabled = false, correspondentId = (long?)null }));
         Assert.False(patched.GetProperty("enabled").GetBoolean());
         Assert.Equal(JsonValueKind.Null, patched.GetProperty("correspondent").ValueKind);
+        Assert.Equal(s.Recipient, patched.GetProperty("recipient").GetProperty("id").GetInt64());
+        Assert.True(Errors(await JsonAsync(await Patch(client, $"/api/v1/tasks/imports/{id}", new { recipientId = 999999 }), HttpStatusCode.BadRequest)).ContainsKey("recipientId"));
         Assert.Equal(JsonValueKind.Null, patched.GetProperty("nextRun").ValueKind);
         Assert.Equal("Scanner", patched.GetProperty("name").GetString());
         Assert.Equal("Archiv", patched.GetProperty("storageLocation").GetProperty("name").GetString());
@@ -587,12 +591,13 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         var client = Client(s.AdminWrite);
         var group = await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/import-groups", new
         {
-            name = "Reihenfolge", cron = "30 6 * * 1", storageLocationId = s.Location, tagIds = new[] { s.Tag },
+            name = "Reihenfolge", cron = "30 6 * * 1", storageLocationId = s.Location, recipientId = s.Recipient, tagIds = new[] { s.Tag },
             source = new { type = "filesystem", path = "/scans/gruppe" },
         }), HttpStatusCode.Created);
         var groupId = group.GetProperty("id").GetInt64();
         Assert.Equal("filesystem", group.GetProperty("source").GetProperty("type").GetString());
         Assert.Equal("/scans/gruppe", group.GetProperty("source").GetProperty("path").GetString());
+        Assert.Equal("Firma A GmbH", group.GetProperty("recipient").GetProperty("name").GetString());
         Assert.False(group.GetProperty("nextRun").ValueKind == JsonValueKind.Null);
 
         // a rule in a group with a source needs no folder of its own; the group's target wins
@@ -698,7 +703,7 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         var created = await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/exports", new
         {
             name = "Steuer-Kopie", type = "export", cron = "0 3 * * *",
-            export = new { tagIds = new[] { s.Tag }, correspondentId = s.Correspondent, targetLocationId = s.Location, pathTemplate = "{Year}/{Correspondent}/{Title}{Ext}" },
+            export = new { tagIds = new[] { s.Tag }, recipientId = s.Recipient, correspondentId = s.Correspondent, targetLocationId = s.Location, pathTemplate = "{Year}/{Correspondent}/{Title}{Ext}" },
         }), HttpStatusCode.Created);
         var id = created.GetProperty("id").GetInt64();
         Assert.Equal("export", created.GetProperty("type").GetString());
@@ -713,6 +718,7 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
         Assert.Equal(JsonValueKind.Null, patched.GetProperty("cron").ValueKind);
         Assert.Equal(JsonValueKind.Null, patched.GetProperty("nextRun").ValueKind);
         Assert.Equal("Stadtwerke", patched.GetProperty("export").GetProperty("correspondent").GetProperty("name").GetString());
+        Assert.Equal("Firma A GmbH", patched.GetProperty("export").GetProperty("recipient").GetProperty("name").GetString());
 
         var backup = await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/exports", new
         {

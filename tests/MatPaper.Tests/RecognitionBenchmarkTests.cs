@@ -327,7 +327,7 @@ public sealed class RecognitionBenchmarkTests(ITestOutputHelper output)
         if (string.IsNullOrEmpty(path)) { return; }
 
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-        var papers = Enumerable.Range(101, 5).SelectMany(s => Papers(s, 1200)).ToList();
+        var papers = Enumerable.Range(201, 5).SelectMany(s => Papers(s, 1200)).ToList();
         var report = new StringBuilder();
         var failures = new StringBuilder();
 

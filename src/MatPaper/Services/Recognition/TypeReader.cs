@@ -392,24 +392,24 @@ public static partial class TypeReader
         }
 
         var isExplicit = term.Length > 2 && term[0] == '/' && term[^1] == '/';
-        if (!isExplicit)
-        {
-            var beginning = term.Length >= 6 && char.IsLetter(term[0]) ? @"\p{L}*" : @"(?<![\p{L}\p{N}])";
-            var words = Regex.Match(text, beginning + string.Join(@"\s+", term.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?![\p{L}\p{N}])",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, PatternTime);
-            if (words.Success)
-            {
-                return words.Value;
-            }
-
-            if (!PatternSigns().IsMatch(term))
-            {
-                return null;
-            }
-        }
-
         try
         {
+            if (!isExplicit)
+            {
+                var beginning = term.Length >= 6 && char.IsLetter(term[0]) ? @"\p{L}*" : @"(?<![\p{L}\p{N}])";
+                var words = Regex.Match(text, beginning + string.Join(@"\s+", term.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Regex.Escape)) + @"(?![\p{L}\p{N}])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, PatternTime);
+                if (words.Success)
+                {
+                    return words.Value;
+                }
+
+                if (!PatternSigns().IsMatch(term))
+                {
+                    return null;
+                }
+            }
+
             var match = Regex.Match(text, isExplicit ? term[1..^1] : term, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Multiline, PatternTime);
             return match.Success && match.Value.Trim().Length > 0 ? match.Value : null;
         }

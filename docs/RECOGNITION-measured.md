@@ -172,6 +172,10 @@ empty field. The sample is small: one letter more or less moves a line by five t
 - **The generator and the readers come from the same hand.** The tables of the household show that nothing got worse and how much a
   scan costs; they do not show how a real archive does. A check on real archives, with the consent of their owners and without the
   texts leaving the instance, would tell more than another invented round.
+- **PDF files drawn column by column.** Their text has the amounts and the words of a table in another order than the paper, or glued
+  together ("238,00Endsumme"). None of the invented letters had that, so the tables above do not show it; real invoices of shops do it
+  often. Glued ones are taken apart, and net, tax and total are also known by their sum and rate; a total alone, far from its word, is
+  only a guess.
 - **Poor scans** lose a quarter of the dates and totals. A better text (straightened, higher resolution) gains more there than
   another rule.
 - **A date below the date of an earlier letter, or next to a delivery date,** is still wrong in seven to eight of a hundred letters over

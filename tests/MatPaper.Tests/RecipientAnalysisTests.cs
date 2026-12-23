@@ -135,12 +135,51 @@ public sealed class RecipientAnalysisTests(PaperFactory site) : IClassFixture<Pa
         var id = await AddAsync(d => (d.ReviewState, d.OcrText) = (ReviewState.Reviewed, Letter("Elektro Muster GmbH\nIndustriestr. 7\n50829 Köln")));
         using (var scope = site.Services.CreateScope())
         {
-            Assert.False(await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(id, default, isArchive: false));
+            Assert.False(await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(id, default, ArchiveWork.None));
         }
 
         Assert.Null((await LoadAsync(id)).RecipientId);
         Assert.True(await RecogniseAsync(id)); // somebody asked for the archive
         Assert.Equal(seed.Company, (await LoadAsync(id)).RecipientId);
+    }
+
+    [DbFact]
+    public async Task The_amounts_of_the_archive_are_read_again_when_somebody_asks()
+    {
+        await SeedAsync();
+        const string invoice = "Rechnung\nNettobetrag 100,00 €\nMwSt. 19 % 19,00 €\nRechnungsbetrag 119,00 €";
+        Task<long> Archived(string text, decimal? gross, Action<Document>? more = null) => AddAsync(d =>
+        {
+            (d.ReviewState, d.OcrText, d.GrossAmount) = (ReviewState.Reviewed, text, gross);
+            more?.Invoke(d);
+        });
+        var empty = await Archived(invoice, null);
+        var net = await Archived(invoice, 100m);
+        var tax = await Archived(invoice, 19m);
+        var bare = await Archived(invoice, 119m);
+        var typed = await Archived(invoice, 50m);
+        var emptied = await Archived(invoice, null, d => d.Recognition = """{"amount":{"s":"user","c":true}}""");
+        var doubtful = await Archived("Rechnung\nStuhl 40,00\nTisch 90,00\nSumme 40,00", null);
+
+        using (var scope = site.Services.CreateScope())
+        {
+            var service = scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>();
+            foreach (var id in new[] { empty, net, tax, bare, typed, emptied, doubtful })
+            {
+                await service.RecogniseAsync(id, default, ArchiveWork.Amounts);
+            }
+        }
+
+        foreach (var id in new[] { empty, net, tax, bare })
+        {
+            var read = await LoadAsync(id);
+            Assert.Equal((119m, 100m, 19m), (read.GrossAmount, read.NetAmount, read.TaxAmount));
+            Assert.Null(read.RecipientId); // nothing else was asked for
+        }
+
+        Assert.Equal(50m, (await LoadAsync(typed)).GrossAmount); // may be what a person entered
+        Assert.Null((await LoadAsync(emptied)).GrossAmount);
+        Assert.Null((await LoadAsync(doubtful)).GrossAmount);
     }
 
     [DbFact]

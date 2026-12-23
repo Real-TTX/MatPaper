@@ -388,8 +388,10 @@ folder add `.xml` to the task's attachment extensions.
 **Amounts.** Every document can carry gross, net and VAT amount, currency, due date and invoice number. An e-invoice brings
 its own (they cannot be changed by hand); for an invoice, a quote or a receipt without such data the analysis reads the total from
 the recognised text - the amount on the line of *Gesamtbetrag*, *Rechnungsbetrag*, *zu zahlen*, *Total* and the like, net and VAT
-only when they add up to it - as a suggestion that waits in the inbox. Documents of other types (statements, contracts) are left
-alone. The document page has an *Amount* section to type or correct them (two of gross, net and VAT are enough). **Credit notes
+only when they add up to it; net, tax and total also without their words when sum and rate are right - as a suggestion that waits in
+the inbox. Documents of other types (statements, contracts) are left alone. For the documents already in the archive an
+administrator finds *Read amounts* below the list filtered by *without an amount*: it fills the missing ones where the total is
+sure and puts right an amount that is only the net or the tax of the total; what a person entered stays. The document page has an *Amount* section to type or correct them (two of gross, net and VAT are enough). **Credit notes
 are negative**, read from the e-invoice type or the document type *Gutschrift*, so sums are right. The inbox shows the amount and
 the *E-invoice* badge on every row; the document list has an amount column, a filter *with / without an amount* and the sorts by
 amount.

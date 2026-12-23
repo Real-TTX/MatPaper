@@ -3,6 +3,15 @@ using System.Threading.Channels;
 
 namespace MatPaper.Services;
 
+/// <summary>What somebody asked to have recognised again in the documents of the archive. Every other field of theirs stays as it is.</summary>
+[Flags]
+public enum ArchiveWork
+{
+    None = 0,
+    Recipient = 1,
+    Amounts = 2,
+}
+
 /// <summary>
 /// In-process, unbounded work queue of document ids awaiting OCR / thumbnail
 /// processing. Registered as a singleton; producers call <see cref="Enqueue"/>
@@ -24,23 +33,23 @@ public sealed class DocumentProcessingQueue
             SingleWriter = false
         });
 
-    private readonly ConcurrentDictionary<long, bool> _archive = new();
+    private readonly ConcurrentDictionary<long, ArchiveWork> _archive = new();
 
     private long _running;
 
     /// <summary>
     /// Documents whose text is known and whose fields are recognised again (a recipient was added, a rule changed): no file is read and nothing a person
-    /// decided is touched. Worked on whenever no new document waits. <paramref name="isArchive"/>: somebody asked for the documents of the archive; without it
-    /// one that was taken over while it waited here is left alone.
+    /// decided is touched. Worked on whenever no new document waits. <paramref name="archive"/>: what somebody asked for in the documents of the archive;
+    /// without it one that was taken over while it waited here is left alone.
     /// </summary>
-    public void EnqueueRecognition(long documentId, bool isArchive = false)
+    public void EnqueueRecognition(long documentId, ArchiveWork archive = ArchiveWork.None)
     {
-        if (isArchive) { _archive[documentId] = true; }
+        if (archive != ArchiveWork.None) { _archive.AddOrUpdate(documentId, archive, (_, before) => before | archive); }
         _recognition.Writer.TryWrite(documentId);
     }
 
-    /// <summary>Whether the document was queued as one of the archive; asked once, when its turn comes.</summary>
-    public bool TakeArchive(long documentId) => _archive.TryRemove(documentId, out _);
+    /// <summary>What the document was queued for as one of the archive; asked once, when its turn comes.</summary>
+    public ArchiveWork TakeArchive(long documentId) => _archive.TryRemove(documentId, out var work) ? work : ArchiveWork.None;
 
     public ChannelReader<long> RecognitionReader => _recognition.Reader;
 

@@ -1119,7 +1119,7 @@ public static class HandwrittenLetters
                                                    Total       $729.00
                                                    Balance Due $729.00
             """)
-        { Date = "2026-02-05", Type = "Rechnung", Title = ["Invoice", "PT-004417"], Gross = 729, Number = "PT-004417", Due = "2026-03-07" },
+        { Date = "2026-02-05", Type = "Rechnung", Title = ["Invoice", "PT-004417"], Gross = 729, Net = 729, Tax = 0, Number = "PT-004417", Due = "2026-03-07" },
 
         new("appointment at the doctor", """
             Praxis Dr. Zahn

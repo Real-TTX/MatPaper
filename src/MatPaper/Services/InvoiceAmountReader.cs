@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using MatPaper.Services.Recognition;
 
@@ -43,17 +44,24 @@ public static partial class InvoiceAmountReader
         public bool IsBare { get; init; }
     }
 
-    private sealed record Total(Amount Amount, int Score, int Weight, string Text);
+    private sealed record Total(Amount Amount, int Score, int Weight, string Text)
+    {
+        /// <summary>No word says so: net and tax add up to it.</summary>
+        public bool IsUnnamed { get; init; }
+    }
 
     private const int MaxLength = 200_000, Enough = 50, Strong = 80, Lead = 5, Weak = 54;
 
+    /// <summary>Net, tax and total of one invoice stand at most this many lines apart, also when the file was drawn column by column.</summary>
+    private const int Near = 15;
+
     private static readonly PhraseList<(What What, int Weight)> Labels = new(
         (["gesamtforderung", "offener gesamtbetrag"], (What.Gross, 125)), // with the fees of a reminder, below the invoice it is about
-        (["rechnungsbetrag", "rechnungsendbetrag", "rechnungsgesamtbetrag", "rechnungssumme", "rechnungstotal", "gutschriftsbetrag", "gutschriftbetrag", "invoice total", "invoice amount", "total invoice amount"], (What.Gross, 110)),
+        (["rechnungsbetrag", "rechnungsendbetrag", "rechnungsgesamtbetrag", "rechnungssumme", "rechnungstotal", "gesamtrechnungsbetrag", "gutschriftsbetrag", "gutschriftbetrag", "invoice total", "invoice amount", "total invoice amount"], (What.Gross, 110)),
         (["gesamtbetrag", "gesamt betrag", "endbetrag", "zu zahlender betrag", "zu zahlender gesamtbetrag", "angebotssumme", "auftragssumme", "forderungsbetrag", "total amount", "grand total", "total due", "total incl vat", "total inc vat",
-            "total including vat", "total incl tax", "gesamtbetrag brutto", "betrag brutto"], (What.Gross, 100)),
+            "total including vat", "total incl tax", "gesamtbetrag brutto", "betrag brutto", "gesamtendbetrag", "gesamtbruttobetrag", "reisepreis", "gesamtreisepreis"], (What.Gross, 100)),
         (["zahlbetrag", "zahlungsbetrag", "zu zahlen", "zu überweisen", "noch zu zahlen", "offener betrag", "offenen betrag", "amount due", "amount payable", "balance due"], (What.Gross, 95)),
-        (["gesamtsumme", "endsumme", "summe brutto", "bruttobetrag", "bruttosumme", "brutto gesamt", "gesamt brutto", "gesamtpreis", "gesamt eur", "summe eur", "total eur", "total", "order total", "gesamt inkl", "summe inkl"], (What.Gross, Strong)),
+        (["gesamtsumme", "endsumme", "summe brutto", "bruttobetrag", "bruttosumme", "bruttowert", "summe bruttowert", "brutto gesamt", "gesamt brutto", "gesamtpreis", "gesamt eur", "summe eur", "total eur", "total", "order total", "gesamt inkl", "summe inkl"], (What.Gross, Strong)),
         (["brutto", "summe", "gesamt", "sum"], (What.Gross, 62)),
         (["betrag von", "betrag in höhe von", "betrag über", "betrag", "berechnen wir", "berechne ich ihnen", "beitrag", "in höhe von", "amount of", "amount"], (What.Gross, Weak)),
         (["nettobetrag", "netto betrag", "summe netto", "netto summe", "netto gesamt", "gesamt netto", "nettosumme", "nettowert", "gesamtbetrag netto", "gesamtsumme netto", "rechnungsbetrag netto", "zwischensumme", "zwischensumme netto", "warenwert", "warenwert netto",
@@ -63,7 +71,7 @@ public static partial class InvoiceAmountReader
             "gesamt seiten", "summe seiten", "net 30", "net 14", "ohne ust", "ohne mwst", "ohne umsatzsteuer", "ohne mehrwertsteuer"], (What.Nothing, 0)),
         (["übertrag", "uebertrag", "rabatt", "nachlass", "anzahlung", "anzahlungen", "bereits bezahlt", "bereits gezahlt", "geleistete zahlungen", "geleistete abschläge", "geleistete abschlagszahlungen", "abschlagszahlungen", "gegeben", "gegeben bar", "rückgeld",
             "wechselgeld", "gutschein", "einzelpreis", "versandkosten", "versand", "mahngebühr", "mahngebühren", "seitensumme", "summe seite", "kaution", "trinkgeld", "sie sparen", "ersparnis", "alter saldo", "vormonat", "guthaben", "amount paid", "paid", "discount",
-            "shipping", "deposit", "change", "tip", "credit", "you save", "kontostand", "saldo", "versicherungssumme", "selbstbeteiligung"], (What.Other, 0)),
+            "shipping", "deposit", "change", "tip", "credit", "you save", "kontostand", "saldo", "versicherungssumme", "selbstbeteiligung", "restzahlung"], (What.Other, 0)),
         (["skonto", "rate", "raten", "teilbetrag", "teilbeträge", "teilbeträgen", "monatlich", "monatliche", "je", "pro monat", "per month", "instalment", "instalments", "installments"], (What.AlwaysOther, 0)));
 
     // Words between the label and the amount that do not make it the sum of something else ("Summe Arbeitszeit").
@@ -74,8 +82,8 @@ public static partial class InvoiceAmountReader
 
     private static readonly HashSet<string> Including = LetterText.Folded("inkl", "inki", "inl", "ink", "lnkl", "incl", "inc", "including", "einschl", "einschließlich", "enthalten", "enthält", "darin");
 
-    // Germany (also 2020), Austria, Switzerland, and the 20 % of most English invoices
-    private static readonly decimal[] Rates = [19m, 7m, 16m, 5m, 20m, 10m, 8.1m];
+    // Germany (also 2020), Austria, Switzerland, the 20 % of most English invoices, and the 21 % of Spain, the Netherlands and Belgium
+    private static readonly decimal[] Rates = [19m, 7m, 16m, 5m, 20m, 10m, 8.1m, 21m];
 
     /// <summary>The total found in <paramref name="text"/>, or null when no line names one.</summary>
     public static AmountGuess? Read(string? text)
@@ -85,6 +93,7 @@ public static partial class InvoiceAmountReader
             return null;
         }
 
+        text = Apart(text.Length > MaxLength ? text[..MaxLength] : text);
         var letter = new LetterText(text, MaxLength);
         var amounts = letter.Lines.Select(AmountsIn).ToArray();
         var labels = letter.Lines.Select(LabelsIn).ToArray();
@@ -97,7 +106,7 @@ public static partial class InvoiceAmountReader
             switch (amount.IsDamaged ? What.Nothing : what)
             {
                 case What.Gross:
-                    var text = labelled.Index == amount.Line ? labelled.Text[label.Start..amount.End] : labelled.Text[label.Start..label.End] + " " + letter.Lines[amount.Line].Text[amount.Start..amount.End];
+                    var text = labelled.Index == amount.Line ? labelled.Text[label.Start..Math.Max(label.End, amount.End)] : labelled.Text[label.Start..label.End] + " " + letter.Lines[amount.Line].Text[amount.Start..amount.End];
                     totals.Add(new Total(amount, weight - penalty, weight, LetterText.Shorten(text, 60)));
                     break;
                 case What.Net:
@@ -126,8 +135,14 @@ public static partial class InvoiceAmountReader
             }
         }
 
-        return Decide(letter, text, amounts, totals, nets, taxes);
+        return Decide(letter, text, amounts, labels, totals, nets, taxes) ?? FromColumn(letter, text, amounts, labels);
     }
+
+    /// <summary>
+    /// A PDF file drawn column by column loses the space between an amount and what stands next to it: "238,00Endsumme", "35.70 EURTOTAL", "5,955,95" (the same
+    /// amount twice). Without the space neither the amount nor its word would be seen, and another amount taken for the total.
+    /// </summary>
+    private static string Apart(string text) => GluedCurrency().Replace(GluedWord().Replace(GluedTwice().Replace(text, "$1 "), "$0 "), "$0 ");
 
     // ----- which word belongs to which amount -----------------------------------------------------------
 
@@ -225,6 +240,11 @@ public static partial class InvoiceAmountReader
             last = labels[^1];
         }
 
+        if (last.What == What.Tax && labels.Count > 1 && labels[^2].What == What.Net && AtRate().IsMatch(line.Text[labels[^2].End..last.Start]))
+        {
+            return labels[^2]; // "Summe netto 7 % MwSt", "Netto (MwSt. 19 %)": the net that is taxed at this rate
+        }
+
         if (last.What == What.Tax)
         {
             return last;
@@ -239,7 +259,10 @@ public static partial class InvoiceAmountReader
         return totals.Count == 0 ? last : totals.MaxBy(l => l.Weight) with { End = totals.Max(l => l.End) };
     }
 
-    /// <summary>One word and the amounts behind it: "Gesamt 100,00 19,00 119,00" is net, tax and total, "MwSt 19 % auf 100,00 19,00" the net and its tax.</summary>
+    /// <summary>
+    /// One word and the amounts behind it: "Gesamt 100,00 19,00 119,00" is net, tax and total (also the other way round), "MwSt 19 % auf 100,00 19,00" the net and
+    /// its tax.
+    /// </summary>
     private static void TakeSeries(LetterText.Line line, Label label, List<Amount> series, Taker take)
     {
         var last = series[^1];
@@ -251,6 +274,16 @@ public static partial class InvoiceAmountReader
             return;
         }
 
+        // "Summe 119,00 100,00 19,00" below "Brutto Netto MwSt"
+        if (series.Count >= 3 && label.What == What.Gross && series[^3].Value > series[^2].Value && Fits(series[^3].Value, series[^2].Value, last.Value))
+        {
+            var (net, tax) = series[^2].Value > last.Value ? (series[^2], last) : (last, series[^2]);
+            take(What.Net, 0, net, line, label, 0);
+            take(What.Tax, 0, tax, line, label, 0);
+            take(What.Gross, Math.Max(label.Weight, 62), series[^3], line, label, 0);
+            return;
+        }
+
         // "MwSt 19 % 14,9 2,84 17,80": a value of the row is damaged, so nothing says which one is the tax
         if (label.What == What.Tax && (series.Count >= 3 || (series.Count == 2 && series.Any(s => s.IsDamaged))))
         {
@@ -258,7 +291,7 @@ public static partial class InvoiceAmountReader
         }
 
         // "Rechnungsbetrag 235,99 44,84": net and tax of a table whose last column got lost
-        if (series.Count == 2 && label.What is What.Gross or What.Tax && IsTaxOf(series[0].Value, last.Value))
+        if (series.Count == 2 && label.What is What.Gross or What.Tax or What.Net && IsTaxOf(series[0].Value, last.Value))
         {
             take(What.Net, 0, series[0], line, label, 0);
             take(What.Tax, 0, last, line, label, 0);
@@ -352,18 +385,28 @@ public static partial class InvoiceAmountReader
 
     // ----- the decision ---------------------------------------------------------------------------------
 
-    private static AmountGuess? Decide(LetterText letter, string text, List<Amount>[] amounts, List<Total> totals, List<Amount> nets, List<Amount> taxes)
+    private static AmountGuess? Decide(LetterText letter, string text, List<Amount>[] amounts, List<Label>[] labels, List<Total> totals, List<Amount> nets, List<Amount> taxes)
     {
         var all = amounts.SelectMany(a => a).ToList();
         var largest = all.Count == 0 ? 0 : all.Max(a => Math.Abs(a.Value));
 
+        // a deposit of 20 % and a discount of 5 % reckon like a tax
+        var plain = all.Where(a => labels[a.Line].All(l => l.What is not (What.Other or What.AlwaysOther))).ToList();
+
         // the amount that net and tax add up to is the total, whatever the scan made of the word next to it - unless a larger one is called the total: then it is
         // the row of one rate of tax
         var called = totals.Where(t => t.Weight > Weak && t.Amount.HasDecimals).Select(t => t.Amount.Value).DefaultIfEmpty().Max();
+        var rates = RatesIn(text);
+        if (Reckoned(plain, rates) is { } reckoned && reckoned.Gross >= called)
+        {
+            if (nets.All(n => n.Value != reckoned.Net.Value)) { nets.Add(reckoned.Net); }
+            if (taxes.All(t => t.Value != reckoned.Tax.Value)) { taxes.Add(reckoned.Tax); }
+        }
+
         var sums = nets.Select(n => n.Value).SelectMany(n => taxes.Select(t => t.Value).Append(taxes.Select(t => t.Value).Distinct().Sum()).Where(t => t != 0).Select(t => n + t)).ToHashSet();
         foreach (var amount in all.Where(a => sums.Contains(a.Value) && a.Value >= called && totals.All(t => t.Amount != a) && !nets.Contains(a) && !taxes.Contains(a)).ToList())
         {
-            totals.Add(new Total(amount, Strong - 5, Strong, LetterText.Shorten(letter.Lines[amount.Line].Text, 60)));
+            totals.Add(new Total(amount, Strong - 5, Strong, LetterText.Shorten(letter.Lines[amount.Line].Text, 60)) { IsUnnamed = true });
         }
 
         // "375 96 EUR": the comma got lost, but the amount is there once more, or net and tax say so
@@ -384,7 +427,7 @@ public static partial class InvoiceAmountReader
         var netValues = nets.Select(n => n.Value).Concat(totals.Where(t => t.Weight <= Strong).Select(t => t.Amount.Value)).ToList();
         var ranked = totals
             .Where(t => t.Amount.Value != 0 || totals.All(o => o.Amount.Value == 0))
-            .Select(t => (Total: t, Parts: PartsOf(t.Amount.Value, netValues, nets, taxes)))
+            .Select(t => (Total: t, Parts: PartsOf(t.Amount.Value, netValues, nets, taxes, rates)))
             .Select(t => (t.Total, t.Parts, Score: t.Total.Score
                 + (t.Parts is null ? 0 : 15)
                 + (t.Total.Amount.Currency is null ? 0 : 4)
@@ -407,21 +450,86 @@ public static partial class InvoiceAmountReader
         }
 
         // there is an amount that is the tax on this one, or both together: it is the net, the words slipped by a line
-        if (parts is null && total.Amount.HasDecimals && Taxed(gross, all) is { } taxed)
+        if (parts is null && total.Amount.HasDecimals && Taxed(gross, plain) is { } taxed)
         {
             return new AmountGuess(taxed, gross, taxed - gross, total.Amount.Currency ?? DocumentCurrency(text)) { Unsure = true };
         }
 
         var rival = ranked.Skip(1).Any(r => r.Total.Amount.Value != gross && score - r.Score < Lead);
-        var guess = new AmountGuess(gross, null, null, total.Amount.Currency ?? DocumentCurrency(text)) { Text = total.Text, Unsure = parts is null && (total.Weight < Strong || rival || largest > Math.Abs(gross)) };
+        var named = totals.Where(t => !t.IsUnnamed && t.Amount.Value == gross).MaxBy(t => t.Weight);
+        var guess = new AmountGuess(gross, null, null, total.Amount.Currency ?? DocumentCurrency(text))
+        {
+            Text = (named ?? total).Text,
+            Unsure = parts is null ? total.Weight < Strong || rival || largest > Math.Abs(gross) : named is null && largest > Math.Abs(gross),
+        };
         if (parts is { } both)
         {
             var sign = gross < 0 ? -1 : 1;
             return guess with { Net = sign * Math.Abs(both.Net), Tax = sign * Math.Abs(both.Tax) };
         }
 
-        // no tax (small business, abroad): net is the total
-        return nets.Count > 0 && taxes.Count == 0 && nets.Any(n => n.Value == gross) ? guess with { Net = gross, Tax = 0m } : guess;
+        // no tax (small business, abroad): net is the total - unless a rate says that the tax is in it and only its amount was not read
+        var isTaxed = letter.Lines.Any(l => labels[l.Index].Any(w => w.What == What.Tax) && RealRate().IsMatch(l.Text));
+        return !isTaxed && taxes.All(t => t.Value == 0) && nets.Any(n => n.Value == gross) ? guess with { Net = gross, Tax = 0m, Unsure = guess.Unsure && taxes.Count == 0 } : guess;
+    }
+
+    /// <summary>
+    /// Net, tax and total that stand near each other and whose sum and rate are right, whatever words they have: drawn column by column, the words of a table may
+    /// be anywhere. The largest one; the others are the rows of a table or of one rate.
+    /// </summary>
+    private static (Amount Net, Amount Tax, decimal Gross)? Reckoned(List<Amount> all, decimal[] rates)
+    {
+        (Amount Net, Amount Tax, decimal Gross)? best = null;
+        var printed = all.Where(a => a.HasDecimals && a.Value > 0).ToList(); // line by line, so the near ones are neighbours
+        var (from, to) = (0, 0);
+        foreach (var gross in printed)
+        {
+            while (printed[from].Line < gross.Line - Near) { from++; }
+            while (to < printed.Count && printed[to].Line <= gross.Line + Near) { to++; }
+            if (gross.Value <= (best?.Gross ?? 0))
+            {
+                continue;
+            }
+
+            var near = printed.GetRange(from, to - from).Where(a => a.Value < gross.Value).ToList();
+            foreach (var net in near)
+            {
+                var rest = gross.Value - net.Value;
+                if (rest >= 0.5m && IsTaxOf(net.Value, rest) && near.FirstOrDefault(a => a != net && a.Value == rest) is { Value: > 0 } tax
+                    && (IsTaxOf(net.Value, rest, rates) || (net.Line == gross.Line && tax.Line == gross.Line)))
+                {
+                    best = (net, tax, gross.Value);
+                    break;
+                }
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// "Gesamtbetrag" without an amount beside it, and nothing else found: the total stands alone on one of the next lines. Only the largest amount of the whole
+    /// text can be it.
+    /// </summary>
+    private static AmountGuess? FromColumn(LetterText letter, string text, List<Amount>[] amounts, List<Label>[] labels)
+    {
+        var printed = amounts.SelectMany(a => a).Where(a => a.HasDecimals).ToList();
+        var largest = printed.Select(a => a.Value).DefaultIfEmpty().Max();
+        for (var i = letter.Lines.Count - 1; i >= 0 && largest > 0; i--)
+        {
+            if (amounts[i].Count > 0 || Together(letter.Lines[i], labels[i]) is not { What: What.Gross, Weight: >= Strong } label)
+            {
+                continue;
+            }
+
+            if (printed.FirstOrDefault(a => a.Line > i && a.Line <= i + Near && a.Value == largest && amounts[a.Line].Count == 1 && IsOnlyAmounts(letter.Lines[a.Line], amounts[a.Line])) is { Value: > 0 } total)
+            {
+                var words = letter.Lines[i].Text[label.Start..label.End] + " " + letter.Lines[total.Line].Text[total.Start..total.End];
+                return new AmountGuess(largest, null, null, total.Currency ?? DocumentCurrency(text)) { Text = LetterText.Shorten(words, 60), Unsure = true };
+            }
+        }
+
+        return null;
     }
 
     private static decimal? Taxed(decimal net, List<Amount> all)
@@ -455,7 +563,7 @@ public static partial class InvoiceAmountReader
     /// <summary>
     /// Net and tax that make up the total: a pair, all of them with several rates, or only one of the two when the other follows from a real tax rate.
     /// </summary>
-    private static (decimal Net, decimal Tax)? PartsOf(decimal gross, List<decimal> netValues, List<Amount> nets, List<Amount> taxes)
+    private static (decimal Net, decimal Tax)? PartsOf(decimal gross, List<decimal> netValues, List<Amount> nets, List<Amount> taxes, decimal[] rates)
     {
         gross = Math.Abs(gross);
         if (gross == 0)
@@ -483,7 +591,7 @@ public static partial class InvoiceAmountReader
 
         foreach (var net in nets.Select(n => Math.Abs(n.Value)).Where(n => n < gross))
         {
-            if (taxValues.Count == 0 && IsTaxOf(net, gross - net))
+            if (taxValues.Count == 0 && IsTaxOf(net, gross - net, rates))
             {
                 return (net, gross - net);
             }
@@ -494,7 +602,16 @@ public static partial class InvoiceAmountReader
 
     private static bool Fits(decimal gross, decimal net, decimal tax) => tax != 0 && Math.Abs(Math.Abs(net) + Math.Abs(tax) - Math.Abs(gross)) <= 0.02m;
 
-    private static bool IsTaxOf(decimal net, decimal tax) => tax != 0 && Rates.Any(r => Math.Abs(net * r / 100 - tax) <= 0.02m);
+    private static bool IsTaxOf(decimal net, decimal tax) => IsTaxOf(net, tax, Rates);
+
+    private static bool IsTaxOf(decimal net, decimal tax, decimal[] rates) => tax != 0 && rates.Any(r => Math.Abs(net * r / 100 - tax) <= 0.02m);
+
+    /// <summary>The rates to reckon with where no word says what is the tax: 19 and 7 %, any other one only when it is printed (or the three stand in one line). 5 € of postage on 50 € are no tax of 10 %.</summary>
+    private static decimal[] RatesIn(string text)
+    {
+        var printed = RealRate().Matches(text).Select(m => decimal.Parse(m.Value.TrimEnd('%').Trim().Replace(',', '.'), CultureInfo.InvariantCulture)).ToHashSet();
+        return Rates.Where(r => r is 19m or 7m || printed.Contains(r)).ToArray();
+    }
 
     // ----- amounts and words ----------------------------------------------------------------------------
 
@@ -529,6 +646,12 @@ public static partial class InvoiceAmountReader
             var before = Money.NormalizeCurrency(m.Groups["before"].Value);
             var after = Money.NormalizeCurrency(m.Groups["after"].Value);
             if (dates.Any(d => number.Index < d.End && d.Start < end) || NoMoney().IsMatch(line.Text[end..]) || UnitPrice().IsMatch(line.Text[(m.Index + m.Length)..]))
+            {
+                continue;
+            }
+
+            // "MwSt. mit Satz 19,00"
+            if (before is null && after is null && RateWord().IsMatch(line.Text[..number.Index]))
             {
                 continue;
             }
@@ -599,6 +722,27 @@ public static partial class InvoiceAmountReader
 
     [GeneratedRegex(@"\b(?:am|zum|bis|vom|ab|von|seit)\s+$", RegexOptions.IgnoreCase)]
     private static partial Regex DayWord();
+
+    [GeneratedRegex(@"satz:?\s+$", RegexOptions.IgnoreCase)]
+    private static partial Regex RateWord();
+
+    // 19 %, 7,00 %, but not 0 %
+    [GeneratedRegex(@"(?<![\d.,])(?!0+(?:[.,]0+)?\s?%)\d{1,2}(?:[.,]\d{1,2})?\s?%")]
+    private static partial Regex RealRate();
+
+    // what stands between "Netto" and "MwSt" when they are one: a rate, or a bracket
+    [GeneratedRegex(@"^\s*(?:\(\s*)?(?:\d{1,2}(?:[.,]\d{1,2})?\s?%\s*|(?<=\(\s*))$")]
+    private static partial Regex AtRate();
+
+    // Behind an amount a word begins with a capital and small letters, or is all capitals: not 3.90GHz, 802.11ac, 4,90kg.
+    [GeneratedRegex(@"(?<![\p{L}\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d+)[.,]\d{2}(?=\p{Lu}\p{Ll}{2,}|\p{Lu}{4,}|(?:EUR|USD|CHF|GBP)\b|(?:EUR|USD|CHF|GBP)\p{Lu}\p{Ll})")]
+    private static partial Regex GluedWord();
+
+    [GeneratedRegex(@"(?<!\p{L})(?:EUR|USD|CHF|GBP)(?=\p{Lu}\p{Ll}{2,}|TOTAL|SUMME|GESAMT|BRUTTO|NETTO|BETRAG)")]
+    private static partial Regex GluedCurrency();
+
+    [GeneratedRegex(@"(?<![\p{L}\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})(?=\1(?!\d))")]
+    private static partial Regex GluedTwice();
 
     // 1.12728 for 1.127,28
     [GeneratedRegex(@"^\d{1,3}\.\d{5}$")]

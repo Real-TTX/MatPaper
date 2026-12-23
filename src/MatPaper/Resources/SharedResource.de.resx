@@ -1499,6 +1499,10 @@
   <data name="One document in the archive has no recipient." xml:space="preserve"><value>Ein Dokument im Archiv hat keinen Empfänger.</value></data>
   <data name="{0} documents in the archive have no recipient." xml:space="preserve"><value>{0} Dokumente im Archiv haben keinen Empfänger.</value></data>
   <data name="Assign" xml:space="preserve"><value>Zuordnen</value></data>
+  <data name="Your companies and your household: for whom a document is" xml:space="preserve"><value>Eigene Firmen und Haushalt: für wen ein Dokument ist</value></data>
+  <data name="One document in the archive has no amount." xml:space="preserve"><value>Ein Dokument im Archiv hat keinen Betrag.</value></data>
+  <data name="{0} documents in the archive have no amount." xml:space="preserve"><value>{0} Dokumente im Archiv haben keinen Betrag.</value></data>
+  <data name="Read amounts" xml:space="preserve"><value>Beträge lesen</value></data>
   <data name="{0} documents are being checked." xml:space="preserve"><value>{0} Dokumente werden geprüft.</value></data>
   <data name="Recognition" xml:space="preserve"><value>Erkennung</value></data>
   <data name="e.g. Firma A GmbH" xml:space="preserve"><value>z. B. Firma A GmbH</value></data>

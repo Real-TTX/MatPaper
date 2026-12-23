@@ -338,6 +338,13 @@
 
     <mp-pager current-page="Model.PageNumber" total-pages="Model.TotalPages" total="Model.TotalCount" row-count="Model.Rows.Count" />
 
+    @if (Model.AmountsToRead > 0)
+    {
+        <form method="post" asp-page-handler="ReadAmounts" class="mat-actions">
+            <span class="mat-muted">@(Model.AmountsToRead == 1 ? L["One document in the archive has no amount."] : L["{0} documents in the archive have no amount.", Fmt.Count(Model.AmountsToRead)])</span>
+            <mp-button variant="secondary" icon="sparkles">@L["Read amounts"]</mp-button>
+        </form>
+    }
     <div class="mat-actions">
         <mp-button variant="primary" href="/Documents/Upload" icon="plus">@L["Add documents"]</mp-button>
         @if (Model.Rows.Count > 0 && !Model.ShowingDeleted)

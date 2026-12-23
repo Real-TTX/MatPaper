@@ -499,23 +499,67 @@ public sealed class DocumentAnalysisService
             return;
         }
 
-        var typeName = TypeName(run)?.ToLowerInvariant();
-        var hasTotal = typeName is null || (MoneyWords.Any(typeName.Contains) && !typeName.Contains("gehalt") && !typeName.Contains("lohn"));
-        if (hasTotal && InvoiceAmountReader.Read(run.Input.Text) is { } amount)
+        if (AmountsOf(run.Input, TypeName(run)) is var (amount, note))
         {
-            // A credit note gives money back: negative, so a sum over invoices and credit notes is right. Not everybody has a type of that name.
-            var sign = (typeName is not null && CreditWords.Any(typeName.Contains)) || TypeReader.KindOf(new LetterText(run.Input.Text), run.Input) == LetterKind.CreditNote ? -1 : 1;
-            decimal? Signed(decimal? value) => value is decimal v ? (sign < 0 ? -Math.Abs(v) : v) : null;
-            var note = new RecognitionNote { Source = RecognitionSource.Text, Kind = ReasonKind.Label, Value = amount.Text is { } words ? LetterText.Shorten(words, 60) : null, Unsure = amount.Unsure };
             if (!run.Keeps(RecognitionField.Amount, note))
             {
-                run.Writer.Amounts(Signed(amount.Gross)!.Value, Signed(amount.Net), Signed(amount.Tax), amount.Currency, note);
+                run.Writer.Amounts(amount.Gross, amount.Net, amount.Tax, amount.Currency, note);
             }
         }
         else if (!run.Keeps(RecognitionField.Amount, null))
         {
             run.Writer.Withdraw(RecognitionField.Amount);
         }
+    }
+
+    /// <summary>Whether a document of this type has a total worth reading; one without a type may have.</summary>
+    internal static bool HasTotal(string? typeName)
+        => typeName?.ToLowerInvariant() is not { } name || (MoneyWords.Any(name.Contains) && !name.Contains("gehalt") && !name.Contains("lohn"));
+
+    private static (AmountGuess Amount, RecognitionNote Note)? AmountsOf(RecognitionInput input, string? typeName)
+    {
+        if (!HasTotal(typeName) || InvoiceAmountReader.Read(input.Text) is not { } amount)
+        {
+            return null;
+        }
+
+        // A credit note gives money back: negative, so a sum over invoices and credit notes is right. Not everybody has a type of that name.
+        if ((typeName?.ToLowerInvariant() is { } name && CreditWords.Any(name.Contains)) || TypeReader.KindOf(new LetterText(input.Text), input) == LetterKind.CreditNote)
+        {
+            static decimal? Back(decimal? value) => value is decimal v ? -Math.Abs(v) : null;
+            amount = amount with { Gross = -Math.Abs(amount.Gross), Net = Back(amount.Net), Tax = Back(amount.Tax) };
+        }
+
+        return (amount, new RecognitionNote
+        {
+            Source = RecognitionSource.Text, Kind = ReasonKind.Label, Value = amount.Text is { } words ? LetterText.Shorten(words, 60) : null, Unsure = amount.Unsure,
+        });
+    }
+
+    /// <summary>
+    /// "Read the amounts" of the archive: fills those of a document that has none, only when the total is sure. An amount without a note may be somebody's: it is
+    /// only put right when it is the net or the tax of the total found (what the recognition took for the total before it kept notes), and completed when it is
+    /// the total itself. True when something changed; the caller saves.
+    /// </summary>
+    internal async Task<bool> ReadAmountsAsync(Document document, CancellationToken ct)
+    {
+        if (document.IsEInvoice)
+        {
+            return false;
+        }
+
+        var input = await InputAsync(document, invoice: null, ct);
+        if (AmountsOf(input, input.Types.FirstOrDefault(t => t.Id == document.DocumentTypeId)?.Name) is not var (amount, note) || note.Unsure)
+        {
+            return false;
+        }
+
+        var isPart = RecognitionNotes.Of(document)[RecognitionField.Amount] is null && document.GrossAmount is decimal stored
+            && (stored == amount.Gross ? document is { NetAmount: null, TaxAmount: null } && amount.Net is not null : stored == amount.Net || stored == amount.Tax);
+        var writer = new RecognitionWriter(document, overwrite: isPart);
+        var isChanged = writer.Amounts(amount.Gross, amount.Net, amount.Tax, amount.Currency, note);
+        writer.Finish();
+        return isChanged;
     }
 
     private static string? TypeName(Run run) => run.Input.Types.FirstOrDefault(t => t.Id == run.Document.DocumentTypeId)?.Name;

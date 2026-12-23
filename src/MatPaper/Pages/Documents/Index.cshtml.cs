@@ -5,6 +5,7 @@ using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Documents;
@@ -136,6 +137,9 @@ public class IndexModel : PageModel
     /// <summary>The sums of everything the filter finds (one row per currency).</summary>
     public DocumentTotals Totals { get; private set; } = DocumentTotals.Empty;
 
+    /// <summary>The documents of the archive without an amount, where an administrator who looks at them can have the amounts read.</summary>
+    public int AmountsToRead { get; private set; }
+
     /// <summary>The address of the export of the current filter.</summary>
     public string ExportUrl(string format)
         => Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(FilterUrl.Without(Request, "handler", "format"), new Dictionary<string, string?> { ["handler"] = "Export", ["format"] = format });
@@ -190,6 +194,18 @@ public class IndexModel : PageModel
         return RedirectToPage(new { Review });
     }
 
+    /// <summary>Reads the amounts of the documents already in the archive again (only the sure ones; in the background).</summary>
+    public async Task<IActionResult> OnPostReadAmountsAsync([FromServices] RecognitionJobs jobs, CancellationToken ct)
+    {
+        if (!_currentUser.IsAdmin)
+        {
+            return Forbid();
+        }
+
+        this.Notify(_l["{0} documents are being checked.", await jobs.QueueAmountsAsync(ct)].Value);
+        return RedirectToPage(new { Amount = "without" });
+    }
+
     /// <summary>
     /// The documents of the current filter as a ZIP: the files (with the XML of e-invoices) and a table of them (<c>format=zip</c>), or the
     /// table alone (<c>format=csv</c>). Everything the filter finds, not just the page on screen.
@@ -224,9 +240,13 @@ public class IndexModel : PageModel
         return File(zip, "application/zip", name + ".zip");
     }
 
-    public async Task OnGetAsync()
+    public async Task OnGetAsync([FromServices] RecognitionJobs jobs)
     {
         ViewData["Breadcrumb"] = "Documents";
+        if (_currentUser.IsAdmin && Amount == "without" && !ShowingDeleted)
+        {
+            AmountsToRead = await jobs.CountWithoutAmountAsync(HttpContext.RequestAborted);
+        }
 
         ResolveView();
         await LoadFilterOptionsAsync();

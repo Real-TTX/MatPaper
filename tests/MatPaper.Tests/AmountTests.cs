@@ -209,6 +209,47 @@ public sealed class AmountTests
     [InlineData("Rechnungsbetrag 1.200,00 €\nBei Zahlung innerhalb von 8 Tagen 2 % Skonto, Zahlbetrag 1.176,00 €")]
     public void The_total_of_the_invoice_wins_against_what_is_left_to_pay(string text) => Assert.Equal(1200m, Read(text).Gross);
 
+    [Theory]
+    [InlineData("Summe Brutto\n38,00Umsatzsteuer 19 %\n8,00Versand Brutto\n230,00\n200,00Gesamt Netto 19 % EUR\n238,00Endsumme", 238, 200, 38)]
+    [InlineData("1 1.190,00 1.190,00\n190,00Umsatzsteuer 19 %\n1.000,00Summe Netto\n1.190,00Endsumme", 1190, 1000, 190)]
+    [InlineData("1 30.00\nVAT 19% 5.70 EUR\n35.70 EURTOTAL", 35.70, 30, 5.70)]
+    [InlineData("Gesamtbetrag EURGesamtbetrag EUR 5,955,95\nNetto (MwSt. 19%) EUR 5,00\nMwSt. 19% EUR 0,95", 5.95, 5, 0.95)]
+    public void An_amount_glued_to_its_word_is_read(string text, double gross, double net, double tax)
+        => Assert.Equal(((decimal)gross, (decimal)net, (decimal)tax), Read(text));
+
+    [Fact]
+    public void A_rate_without_its_percent_sign_is_no_tax()
+        => Assert.Equal((55m, null, null), Read("Zwischensumme EUR 50,00\n5,00 zzgl. Porto & Versand\n55,00Zwischensumme\nincl. MwSt. mit Satz 19,00 88,07% von\n55,00Endsumme EUR"));
+
+    [Theory]
+    [InlineData("Taktung 3.90GHz\nFunk 802.11ac\nGesamtbetrag 49,00 €", 49)]
+    [InlineData("Datum 15.10.2026Datum\nGesamtbetrag 49,00 €", 49)]
+    public void A_unit_glued_to_a_number_does_not_make_it_money(string text, double expected) => Assert.Equal((decimal)expected, Read(text).Gross);
+
+    [Fact]
+    public void The_net_at_a_rate_is_not_the_tax()
+        => Assert.Equal((107m, 100m, 7m), Read("107,00 €\nSumme Netto 7 % Mwst.: 100,00 €\nzzgl. 7 % Mwst.: 7,00 €"));
+
+    [Theory]
+    [InlineData("MwSt. 19%\nRechnungsbetrag\nIhr Zeichen\nVielen Dank\n200,00\n38,00\n238,00", 238, 200, 38)]
+    [InlineData("119,00 €0,00 € 19,00 €\n7,0 0,00 € 19,0 100,00 €\nNettosumme % MwSt auf % MwSt auf Bruttosumme", 119, 100, 19)]
+    [InlineData("Brutto Netto MWSt Betrag\nSumme Rechnung EUR 238,00 200,00 1=19% 38,00", 238, 200, 38)]
+    [InlineData("1 50,00 € 10,00 € 40,00 € 8,40 € 48,40 €", 48.40, 40, 8.40)]
+    public void Net_tax_and_total_are_known_by_their_sum(string text, double gross, double net, double tax)
+        => Assert.Equal(((decimal)gross, (decimal)net, (decimal)tax), Read(text));
+
+    [Fact]
+    public void A_deposit_is_no_tax()
+        => Assert.Equal((1000m, null, null), Read("Reisepreis EUR 1000,00\nEUR 1000,00 zahlbar wie folgt\nAnzahlung: 200,00 Euro\nRestzahlung: 800,00 Euro"));
+
+    [Fact]
+    public void A_total_alone_below_its_word_is_only_a_guess()
+    {
+        var guess = InvoiceAmountReader.Read("Gesamtbetrag\nPos. Bezeichnung Menge\n1 Stuhl 1 Stück 300,00 300,00\n2 Versand 1 Stück 15,00 15,00\n315,00");
+        Assert.Equal((315m, true), (guess!.Gross, guess.Unsure));
+        Assert.Null(InvoiceAmountReader.Read("Gesamtbetrag\n1 Stuhl 1 Stück 300,00 300,00\n15,00")); // not the largest amount: something is missing
+    }
+
     [Fact]
     public void A_total_nothing_confirms_is_marked()
     {

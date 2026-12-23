@@ -165,6 +165,8 @@ sign-in page.
 - **Metadata files** (`.matpaper.json`) next to the documents, so an archive can be read back into a
   fresh database
 - Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks; backups also to **MatCloud**
+- **MatAi** (optional, off by default, System → App connections): asked about a document in the inbox when the recognition left a field open; its answers are
+  checked against the text and wait as suggestions
 - **MatCloud** (System → App connections): connected with a code confirmed in MatCloud, documents go **by mail** (to the tax advisor by default) through it, backups are kept there
 - Themes per user, instance settings page (public address, time zone, default language),
   German and English UI
@@ -454,8 +456,11 @@ Database, data folder and inbox folder are read at startup.
 | `MATIDENTITY_CLIENT_ID` | the client of MatPaper in MatIdentity (default: `matpaper`) |
 | `MATIDENTITY_CLIENT_SECRET` | its secret |
 | `MATIDENTITY_INTERNAL_URL` | optional: where MatPaper reaches MatIdentity from inside Docker (`http://matidentity:2300`); the browser keeps using `MATIDENTITY_AUTHORITY` |
+| `MATAI_URL` | the address of MatAi, or of another OpenAI-compatible server, with `/v1`. The three win over what was entered on System → App connections; nothing is sent before somebody switches it on there |
+| `MATAI_KEY` | the key of a client in MatAi |
+| `MATAI_MODEL` | the model (default: `default`, the one set in MatAi) |
 
-None of the `MAT_*` / `MATIDENTITY_*` variables is required: MatPaper does its whole job without them.
+None of the `MAT_*` / `MATIDENTITY_*` / `MATAI_*` variables is required: MatPaper does its whole job without them.
 
 ## MatCloud: mail and backups
 
@@ -471,11 +476,32 @@ System → App connections → **Mit MatCloud verbinden** shows a code, MatCloud
 - Tests: `MatCloudTests` against `Support/FakeMatCloud` (the named HttpClient of the connection); the whole backup needs `pg_dump` of the server's version
   (`MATPAPER_TEST_PG_DUMP=1`).
 
+## MatAi: suggestions for what the recognition left open
+
+Off until an administrator switches it on (System → App connections → MatAi), also when `MATAI_*` is set. Address, key and model come from the variables or are
+entered there; any OpenAI-compatible server will do (`POST /chat/completions`, `GET /models` for the list of models).
+
+- **When**: after the text recognition and the rules, for a document that waits in an inbox, and only when recipient, correspondent, type, date, amount or (with a
+  file name that says nothing) the title is still empty or unsure. Tags and a project are asked for along with them. E-invoices and documents that were
+  recognised completely are never sent. **Reanalyze** on a document asks again.
+- **What is sent**: the text of the document (the beginning and the end of a long one), the address field, and the names to choose from: recipients (name, company
+  or person), types, tags, projects, and only those correspondents that have something to do with the text. Never the file, a picture, or the address, VAT ID or
+  account of a recipient. The requests carry `X-MatAi-Tags: matpaper, documents`, so a routing rule in MatAi can keep them on a model in the house.
+- **What is believed**: the model chooses from keys that are made up for each question, and a date, an amount, a name and the words a recipient was recognised by
+  must stand in the text. Everything else is dropped, so a letter that gives the model orders changes nothing but a suggestion. What stays is marked as a
+  guess with the source `ai`; it never replaces what a person or an import rule chose, creates no correspondent and brings no presets of a recipient along.
+- **When it fails**, the document stays as the rules left it. Three failures in a row pause the questions for ten minutes, a refused key, an unknown model or a
+  used-up budget for an hour, saving the settings or a good test at once ends the pause. System → App connections shows the last error.
+- **Limits** in `app.json` under `Ai`: `TimeoutSeconds` (60), `MaxCharacters` (12000), `DailyDocuments` (200; 0 = no limit).
+- **The key** entered by hand is in `{data}/secrets/ai.key` (protected with Data Protection), only ever goes to the address it was entered for, and is in no
+  backup, page, log or answer of the API: after restoring a backup it has to be entered again.
+- Tests: `AiClientTests`, `AiAdvisorTests`, `AiServiceTests`, `AiSettingsTests` against `Support/FakeMatAi`; no test needs a model.
+
 ## Platform API and sign-in through MatIdentity
 
 MatPaper follows the platform contract of the Mat apps (MatDesign `docs/PLATFORM.md`, contract 2: the Mat app model), so that
 Mattiverse (or any other consumer) can show it, watch it and set it up without knowing it beforehand. The shared package
-**MatPlatform** (2.2.1) is a copy in `src/MatPaper/MatPlatform/` (MatDesign `node tools/matplatform-copy.js src/MatPaper`; never
+**MatPlatform** (2.7.0) is a copy in `src/MatPaper/MatPlatform/` (MatDesign `node tools/matplatform-copy.js src/MatPaper`; never
 edit it here, `matplatform.version` names the version and the hashes); `src/MatPaper/Platform/PaperPlatform.cs` describes MatPaper
 and supplies the values through `InstanceStatusService` and `InstanceSettingsService`.
 
@@ -491,8 +517,9 @@ and supplies the values through `InstanceStatusService` and `InstanceSettingsSer
 Everything but `/api` and `/api/health` needs `X-Api-Key: <MAT_API_KEY>` or a bearer token of MatIdentity for MatPaper.
 They answer before the first setup too.
 
-**What MatPaper uses of other apps** is only the sign-in through MatIdentity (the capability `identity.oidc`, optional, set by
-the `MATIDENTITY_*` variables below). It sends no mail and needs no other app. **System → App connections** (administrators
+**What MatPaper uses of other apps** are the sign-in through MatIdentity (the capability `identity.oidc`, set by the
+`MATIDENTITY_*` variables) and a model through MatAi (`ai.openai`, `MATAI_*`, or entered by hand on the card MatAi). Both are
+optional, MatPaper needs no other app. **System → App connections** (administrators
 only) is the Connections area every Mat app has: what MatPaper uses, whether it is set *By the variables* or *Not connected
 (optional)*, and what it adds to a home screen. Mattiverse shows the same in its tab *Connections*. Not to be mixed up with **System →
 Connections**, MatPaper's own connections to shares, mailboxes and cloud drives.

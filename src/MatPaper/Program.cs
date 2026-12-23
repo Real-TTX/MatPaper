@@ -14,6 +14,7 @@ using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Platform;
 using MatPaper.Services;
+using MatPaper.Services.Ai;
 using MatPlatform;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -83,6 +84,17 @@ builder.Services.AddScoped<MatPaper.Services.Recognition.FieldReasons>();
 builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();
 
+// What the recognition left open is asked of MatAi, when an administrator switched it on (System › App connections). The client follows no redirect (the key
+// would go along) and logs nothing of its requests; each request has a timeout of its own.
+builder.Services.AddHttpClient(ChatCompletionsClient.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(10) })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton(sp => new AiKeyStore(sp.GetRequiredService<IDataProtectionProvider>(), dataDir));
+builder.Services.AddSingleton<ChatCompletionsClient>();
+builder.Services.AddSingleton<IAiGateway, MatAiGateway>();
+builder.Services.AddSingleton<DocumentAiQueue>();
+builder.Services.AddHostedService<DocumentAiService>();
+
 // Import/export task scheduling + runners.
 builder.Services.AddSingleton(appConfig);
 builder.Services.AddSingleton<SecretProtector>();
@@ -101,9 +113,10 @@ builder.Services.AddScoped<ExportRunner>();
 builder.Services.AddHostedService<TaskSchedulerService>();
 
 // The Mat platform contract (MatDesign docs/PLATFORM.md, contract 2): /api, /api/health, /api/state, /api/configure, /api/connections with MAT_API_KEY or a
-// token of MatIdentity, what MatPaper consumes (identity.oidc, set by the MATIDENTITY_* variables) and what it adds to a shell (launcher, widgets). The package
-// MatPlatform (a copy in MatPlatform/) serves the endpoints and the Connections area (System → App connections, administrators only; the bindings it keeps
-// are in {data}/matplatform); PaperPlatform describes MatPaper and supplies the values through these services. MAT_PUBLIC_URL fixes the public address.
+// token of MatIdentity, what MatPaper consumes (identity.oidc and ai.openai, set by the MATIDENTITY_* and MATAI_* variables) and what it adds to a shell
+// (launcher, widgets). The package MatPlatform (a copy in MatPlatform/) serves the endpoints and the Connections area (System → App connections,
+// administrators only; the bindings it keeps are in {data}/matplatform); PaperPlatform describes MatPaper and supplies the values through these services.
+// MAT_PUBLIC_URL fixes the public address.
 builder.Services.AddScoped<InstanceStatusService>();
 builder.Services.AddScoped<InstanceSettingsService>();
 var publicUrl = MatPlatformSettings.From(builder.Configuration, PaperPlatform.AppId).AppPublicUrl;

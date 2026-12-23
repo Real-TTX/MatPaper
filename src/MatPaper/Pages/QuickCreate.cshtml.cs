@@ -35,11 +35,11 @@ public class QuickCreateModel : PageModel
         var document = await _db.Documents.AsNoTracking()
             .AccessibleTo(_currentUser)
             .Where(d => d.Id == documentId)
-            .Select(d => new { d.OcrText, d.RecipientId })
+            .Select(d => new { d.OcrText, d.RecipientId, d.CorrespondentId, d.Recognition })
             .FirstOrDefaultAsync();
 
         var known = await LoadKnownAsync();
-        return new JsonResult(new { ok = true, items = Describe(document?.OcrText, document?.RecipientId, known) });
+        return new JsonResult(new { ok = true, items = document is null ? [] : Describe(ProposedName(document.CorrespondentId, document.Recognition), document.OcrText, document.RecipientId, known) });
     }
 
     /// <summary>The same for a list of documents (the inbox asks once for the whole page).</summary>
@@ -50,11 +50,11 @@ public class QuickCreateModel : PageModel
         var texts = await _db.Documents.AsNoTracking()
             .AccessibleTo(_currentUser)
             .Where(d => wanted.Contains(d.Id))
-            .Select(d => new { d.Id, d.OcrText, d.RecipientId })
+            .Select(d => new { d.Id, d.OcrText, d.RecipientId, d.CorrespondentId, d.Recognition })
             .ToListAsync();
 
         var known = await LoadKnownAsync();
-        var result = texts.ToDictionary(t => t.Id.ToString(), t => Describe(t.OcrText, t.RecipientId, known));
+        var result = texts.ToDictionary(t => t.Id.ToString(), t => Describe(ProposedName(t.CorrespondentId, t.Recognition), t.OcrText, t.RecipientId, known));
         return new JsonResult(new { ok = true, documents = result });
     }
 
@@ -77,10 +77,15 @@ public class QuickCreateModel : PageModel
             recipients.SelectMany(r => RecipientProfile.Lines(r.OtherNames).Prepend(r.Name).Select(name => (r.Id, name))).ToList());
     }
 
-    private static List<object> Describe(string? text, long? recipientId, Known known)
+    /// <summary>The name MatAi read in the letter, for a correspondent there is not yet.</summary>
+    private static string? ProposedName(long? correspondentId, string? recognition)
+        => correspondentId is null && RecognitionNotes.Parse(recognition)[RecognitionField.Correspondent] is { Source: RecognitionSource.Ai, Value: { Length: > 0 } name } ? name : null;
+
+    private static List<object> Describe(string? proposed, string? text, long? recipientId, Known known)
     {
         var items = new List<object>();
-        foreach (var name in CorrespondentSuggester.Suggest(text))
+        var names = CorrespondentSuggester.Suggest(text);
+        foreach (var name in proposed is null ? names : names.Where(n => !CorrespondentSuggester.SameName(n, proposed)).Prepend(proposed))
         {
             var correspondent = known.Correspondents.Where(c => CorrespondentSuggester.SameName(c.Name, name)).Cast<(long Id, string Name)?>().FirstOrDefault();
 

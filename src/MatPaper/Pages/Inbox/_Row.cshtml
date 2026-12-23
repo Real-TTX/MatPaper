@@ -1,5 +1,6 @@
 @using MatPaper.Data
 @using MatPaper.Pages.Inbox
+@using MatPaper.Services
 @using MatPaper.Services.Recognition
 @model MatPaper.Pages.Inbox.IndexModel.RowContext
 @{
@@ -30,7 +31,7 @@
    inbox. It deliberately carries no Confirm form, no title field and no selection
    checkbox, so nothing can archive it or overwrite its metadata by accident. *@
 
-<article class="@itemClass" data-doc-id="@row.Id" data-ocr="@row.OcrState.ToString().ToLowerInvariant()" data-select-item>
+<article class="@itemClass" data-doc-id="@row.Id" data-ocr="@row.OcrState.ToString().ToLowerInvariant()" data-version="@IndexModel.VersionOf(row.ChangedDate)" data-select-item>
     <div class="mat-card__body">
         @if (!ignored)
         {
@@ -38,6 +39,7 @@
                   asp-route-Search="@m.Search" asp-route-Origin="@m.Origin" asp-route-LocationId="@m.LocationId"
                   asp-route-Folder="@m.Folder" asp-route-AllOwners="@m.AllOwners" asp-route-Sort="@m.Sort" asp-route-PageNumber="@m.PageNumber">
                 <input type="hidden" name="id" value="@row.Id" />
+                <input type="hidden" name="@SeenValues.InputName" value="@Model.Seen" />
                 @if (m.HasRecipients)
                 {
                     <input type="hidden" name="hasRecipient" value="true" />

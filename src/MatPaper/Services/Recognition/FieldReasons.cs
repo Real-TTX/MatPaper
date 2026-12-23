@@ -7,9 +7,9 @@ namespace MatPaper.Services.Recognition;
 
 /// <summary>
 /// One sentence that says why a field has its value. <see cref="ExampleId"/> and <see cref="ExampleTitle"/> are the most alike confirmed document, only when
-/// the reader may open it.
+/// the reader may open it. <see cref="IsName"/>: it proposes a name for a field that is still empty.
 /// </summary>
-public sealed record FieldReason(string Text, bool Unsure, bool Given, long? ExampleId = null, string? ExampleTitle = null)
+public sealed record FieldReason(string Text, bool Unsure, bool Given, long? ExampleId = null, string? ExampleTitle = null, bool IsName = false)
 {
     /// <summary>The sentence without its link, for a screen reader.</summary>
     public string Plain => ExampleTitle is null ? Text : $"{Text} {ExampleTitle}";
@@ -35,7 +35,7 @@ public sealed class DocumentReasons(IReadOnlyDictionary<string, FieldReason> rea
 
     public FieldReason? this[string field] => reasons.GetValueOrDefault(field);
 
-    /// <summary>The reason of one field that holds <paramref name="value"/>; an empty field needs none.</summary>
+    /// <summary>The reason of one field that holds <paramref name="value"/>; an empty field needs none, unless it is a name MatAi proposes for it.</summary>
     public FieldReasonView Of(string field, string input, string label, object? value, bool compact = true)
     {
         var text = value switch
@@ -45,7 +45,7 @@ public sealed class DocumentReasons(IReadOnlyDictionary<string, FieldReason> rea
             _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
         };
 
-        return new FieldReasonView(input, label, text.Length > 0 && this[field] is { } reason ? [new ReasonLine(reason, text)] : [], compact);
+        return new FieldReasonView(input, label, this[field] is { } reason && (text.Length > 0 || reason.IsName) ? [new ReasonLine(reason, text)] : [], compact);
     }
 
     /// <summary>The reasons of the tags, each with the name of its tag.</summary>
@@ -97,7 +97,8 @@ public sealed class FieldReasons(AppDbContext db, CurrentUser user, IStringLocal
                     note.Unsure,
                     note.Source == RecognitionSource.Import,
                     title is null ? null : note.DocumentId,
-                    title);
+                    title,
+                    IsName: n.Key == RecognitionField.Correspondent && note is { Source: RecognitionSource.Ai, Value.Length: > 0 });
             })));
     }
 

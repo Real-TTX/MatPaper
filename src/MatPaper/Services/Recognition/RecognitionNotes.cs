@@ -194,12 +194,12 @@ public sealed class RecognitionNotes
     }
 
     /// <summary>
-    /// A person has seen the document and leaves it as it is now: everything that was recognised is confirmed – but for <paramref name="except"/>, a field the
-    /// person was not shown (a client of the API that knows no recipients yet).
+    /// A person has seen the document and leaves it as it is now: everything that was recognised is confirmed – but for <paramref name="unseen"/>, the fields
+    /// the person was not shown (found while the page was open; a client of the API that knows no recipients yet).
     /// </summary>
-    public void ConfirmAll(string? except = null)
+    public void ConfirmAll(IReadOnlyCollection<string>? unseen = null)
     {
-        foreach (var field in _notes.Keys.Where(f => f != except).ToList())
+        foreach (var field in _notes.Keys.Where(f => unseen?.Contains(f) != true).ToList())
         {
             Decided(field, changed: false, confirm: true);
         }

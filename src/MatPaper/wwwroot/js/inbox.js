@@ -2,7 +2,8 @@
 //
 //  - the forms of the cards and of the selection are sent in the background: what is done leaves the list, what was typed into the other cards stays. An
 //    answer that is no answer (the sign-in page after a long break) sends the form the ordinary way;
-//  - documents that are still being processed (OCR): ask for their state and draw only the card of the one that is ready, with what the person changed in it;
+//  - the documents of the page are asked for while it is looked at, often while a text is still being read: only the card of one that is ready, or that was
+//    recognised again in the background, is drawn anew, with what the person changed in it;
 //  - phones: project, tags and filing sit behind "More fields" (data-inbox-more), which names what is set there;
 //  - the selection: the toolkit (data-selectable) ticks, counts, marks the cards (data-select-item) and shows the bar; this adds the rest of the list behind
 //    the page, the ticked cards that were changed, and the label of the button that opens the values for the selection.
@@ -230,6 +231,8 @@
         }
         remove(answer.gone);
         recount(answer);
+        // a document that was taken over tells about the others like it
+        soon = 3;
         if (answer.text && good) { window.MatUi.toast(answer.text, { tone: answer.tone === "info" ? undefined : answer.tone }); }
         else if (answer.text) { complain(card && card.isConnected ? card : null, answer.text, answer.tone); }
         // what was typed into the cards of a selection is saved by now, but not in the one card an action was for, and in none that is being processed
@@ -238,30 +241,42 @@
 
     list.addEventListener("submit", function (event) { send(event, event.target.closest(".mp-inbox-item")); });
 
-    // ---- While documents are still being processed
-    var timer = 0;
+    // ---- What happens to the documents in the background
+    var OFTEN = 3000, SELDOM = 20000;
+    var timer = 0, busy = false, soon = 0;
+
+    function isPending(card) { return card.getAttribute("data-ocr") === "pending"; }
 
     function poll() {
         window.clearTimeout(timer);
-        var waiting = cards().filter(function (card) { return card.getAttribute("data-ocr") === "pending"; }).map(function (card) { return card.getAttribute("data-doc-id"); });
-        if (waiting.length) { timer = window.setTimeout(function () { ask(waiting); }, 3000); }
+        if (doc.hidden || !cards().length) { return; }
+        var often = busy || soon-- > 0 || cards().some(isPending);
+        timer = window.setTimeout(ask, often ? OFTEN : SELDOM);
     }
+    doc.addEventListener("visibilitychange", poll);
 
-    function ask(waiting) {
-        fetch("/Inbox?handler=Status&" + waiting.map(function (id) { return "ids=" + encodeURIComponent(id); }).join("&"), { credentials: "same-origin", headers: { Accept: "application/json" } })
-            .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error("status")); })
+    function ask() {
+        var ids = cards().map(function (card) { return card.getAttribute("data-doc-id"); });
+        fetch("/Inbox?handler=Status&" + ids.map(function (id) { return "ids=" + encodeURIComponent(id); }).join("&"), { credentials: "same-origin", headers: { Accept: "application/json" } })
+            .then(function (r) { return r.ok && !r.redirected ? r.json() : Promise.reject(new Error("status")); })
             .then(function (rows) {
-                // a document the answer does not name is gone (deleted, given to somebody else): its card is asked for once more and goes
-                var busy = rows.filter(function (r) { return r.state === "pending"; }).map(function (r) { return String(r.id); });
-                return Promise.all(waiting.filter(function (id) { return busy.indexOf(id) < 0; }).map(function (id) {
-                    return redraw(id, true).then(function (card) {
-                        var live = doc.getElementById("inbox-live"), title = card && card.querySelector(".mp-inbox-item__title");
-                        if (title) { live.textContent = live.getAttribute("data-t-ready").replace("{0}", function () { return title.value || title.textContent; }); }
-                    });
+                busy = rows.some(function (r) { return r.busy; });
+                return Promise.all(ids.map(function (id) {
+                    var card = cardOf(id), now = rows.filter(function (r) { return String(r.id) === id; })[0];
+                    // a document the answer does not name is gone (deleted, given to somebody else): its card is asked for once more and goes
+                    if (!card || (now && now.version === card.getAttribute("data-version"))) { return null; }
+                    if (isPending(card)) { return now && now.state === "pending" ? null : redraw(id, true).then(announce); }
+                    // nobody's field changes under their hands
+                    return card.contains(doc.activeElement) && doc.activeElement.matches("input, select, textarea") ? null : redraw(id, true);
                 }));
             })
             .catch(function () { /* the next try */ })
             .then(poll);
+    }
+
+    function announce(card) {
+        var live = doc.getElementById("inbox-live"), title = card && card.querySelector(".mp-inbox-item__title");
+        if (title) { live.textContent = live.getAttribute("data-t-ready").replace("{0}", function () { return title.value || title.textContent; }); }
     }
 
     // ---- The selection

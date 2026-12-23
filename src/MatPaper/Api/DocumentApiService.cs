@@ -572,7 +572,7 @@ public sealed partial class DocumentApiService
                 }
 
                 // a client that does not name the recipient may not know that there is one: nobody has looked at that value
-                var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct, unseenField: namesRecipient ? null : RecognitionField.Recipient);
+                var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct, unseen: namesRecipient ? null : [RecognitionField.Recipient]);
                 if (!result.Success)
                 {
                     throw new ApiException(409, "review", result.Error ?? "The document could not be filed.");

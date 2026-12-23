@@ -310,7 +310,7 @@ public sealed class RecipientAnalysisTests(PaperFactory site) : IClassFixture<Pa
 
         // put back into the inbox, looked at and confirmed there by a program that knows nothing of recipients
         await UpdateAsync(id, d => d.ReviewState = ReviewState.Pending);
-        await ConfirmAsync(id, unseenField: RecognitionField.Recipient);
+        await ConfirmAsync(id, unseen: RecognitionField.Recipient);
         var confirmed = await LoadAsync(id);
         var notes = RecognitionNotes.Of(confirmed);
         Assert.Equal((ReviewState.Reviewed, false, true, false), (confirmed.ReviewState, confirmed.IsAutoFiled, notes[RecognitionField.Correspondent]!.Confirmed, notes[RecognitionField.Recipient]!.Confirmed));
@@ -495,11 +495,11 @@ public sealed class RecipientAnalysisTests(PaperFactory site) : IClassFixture<Pa
         await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().ApplyReadingAsync(id, reading, thumbnailPath: null, localFile: null, default);
     }
 
-    private async Task ConfirmAsync(long id, string? unseenField = null)
+    private async Task ConfirmAsync(long id, string? unseen = null)
     {
         using var scope = site.Services.CreateScope();
         var document = await scope.ServiceProvider.GetRequiredService<AppDbContext>().Documents.SingleAsync(d => d.Id == id);
-        var result = await scope.ServiceProvider.GetRequiredService<DocumentActions>().ConfirmAsync(document, null, refile: false, default, unseenField);
+        var result = await scope.ServiceProvider.GetRequiredService<DocumentActions>().ConfirmAsync(document, null, refile: false, default, unseen is null ? null : [unseen]);
         Assert.True(result.Success, result.Error);
     }
 

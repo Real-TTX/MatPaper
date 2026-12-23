@@ -40,6 +40,38 @@ public class MailConfig
     public string? ReplyTo { get; set; }
 }
 
+/// <summary>
+/// MatAi, or another OpenAI-compatible server, that is asked what the recognition left open (System › App connections). Off until somebody switches it on, also
+/// when the variables MATAI_* name one. The key is not in here: app.json is part of the backups (see AiKeyStore).
+/// </summary>
+public class AiConfig
+{
+    public const string DefaultModel = "default";
+
+    public bool Enabled { get; set; }
+
+    /// <summary>The address entered by hand, with <c>/v1</c> and without a slash at the end. MATAI_URL comes before it.</summary>
+    public string? Url { get; set; }
+
+    /// <summary>The model entered by hand (null: "default", the one an administrator of MatAi chose).</summary>
+    public string? Model { get; set; }
+
+    /// <summary>How long one answer may take, 10 to 300 seconds.</summary>
+    public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>How much of the text of one document is sent at most, 2000 to 40000 characters.</summary>
+    public int MaxCharacters { get; set; } = 12_000;
+
+    /// <summary>How many documents are asked about on one day at most (0: no limit).</summary>
+    public int DailyDocuments { get; set; } = 200;
+
+    [JsonIgnore]
+    public TimeSpan Timeout => TimeSpan.FromSeconds(Math.Clamp(TimeoutSeconds, 10, 300));
+
+    [JsonIgnore]
+    public int TextLimit => Math.Clamp(MaxCharacters, 2_000, 40_000);
+}
+
 public class DisplayConfig
 {
     /// <summary>
@@ -169,6 +201,7 @@ public class AppConfig
     public OAuthConfig OAuth { get; set; } = new();
     public BarcodeConfig Barcodes { get; set; } = new();
     public MailConfig Mail { get; set; } = new();
+    public AiConfig Ai { get; set => field = value ?? new(); } = new();
 
     /// <summary>True while the archive number feature is switched on.</summary>
     [JsonIgnore]

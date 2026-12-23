@@ -37,21 +37,22 @@ public sealed class DocumentActions(
     DocumentFilingService filing,
     DocumentProcessingQueue queue,
     DocumentAnalysisService analysis,
-    ArchiveNumberService numbers)
+    ArchiveNumberService numbers,
+    Ai.DocumentAiQueue ai)
 {
     /// <summary>
     /// The inbox's "Confirm": files the document (out of the staging area into <paramref name="storageLocationId"/>, else its target or the default; a found
     /// file stays where it is unless <paramref name="refile"/> moves it where the template of its location puts it), marks it reviewed and – for a found file
     /// nobody has read yet – starts its text recognition now. What the caller changed carries the note of the person already
     /// (<see cref="RecognitionNotes.Decided"/>); everything else that was recognised counts as confirmed from here on and is learned from, but for
-    /// <paramref name="unseenField"/>, a field the person was not shown. The document must wait in the inbox and not be in the middle of its processing.
+    /// <paramref name="unseen"/>, the fields the person was not shown. The document must wait in the inbox and not be in the middle of its processing.
     /// </summary>
-    public async Task<FilingResult> ConfirmAsync(Document document, long? storageLocationId, bool refile, CancellationToken ct, string? unseenField = null)
+    public async Task<FilingResult> ConfirmAsync(Document document, long? storageLocationId, bool refile, CancellationToken ct, IReadOnlyCollection<string>? unseen = null)
     {
         var mode = document.IsStaged ? FilingMode.FromStaging : refile ? FilingMode.RefileByTemplate : FilingMode.KeepInPlace;
         var before = (document.Recognition, document.IsAutoFiled);
         var notes = RecognitionNotes.Of(document);
-        notes.ConfirmAll(unseenField);
+        notes.ConfirmAll(unseen);
         notes.SaveTo(document);
         document.IsAutoFiled = false;
 
@@ -151,6 +152,7 @@ public sealed class DocumentActions(
             await db.SaveChangesAsync(ct); // the same values, with a note that says why
         }
 
+        ai.Offer(document.Id, again: true);
         return result;
     }
 

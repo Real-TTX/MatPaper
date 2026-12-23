@@ -6,8 +6,8 @@ namespace MatPaper.Platform;
 
 /// <summary>
 /// MatPaper as an app of the platform contract (MatDesign docs/PLATFORM.md, contract 2), on the shared package MatPlatform (the folder <c>MatPlatform/</c>, a copy):
-/// how Mattiverse shows it (<see cref="Describe(MatPlatformBuilder, string?)"/>: tiles, the few settings, links), what it consumes (the sign-in through MatIdentity,
-/// optional; MatPaper uses no other app), what it adds to a shell (the launcher MatPaper with three views of its menu, two widgets for administrators), what its
+/// how Mattiverse shows it (<see cref="Describe(MatPlatformBuilder, string?)"/>: tiles, the few settings, links), what it consumes (the sign-in through MatIdentity
+/// and a model through MatAi, both optional), what it adds to a shell (the launcher MatPaper with three views of its menu, two widgets for administrators), what its
 /// values are and whether it is well. The values come from <see cref="InstanceStatusService"/> and <see cref="InstanceSettingsService"/> (no DbContext here: this
 /// is the web layer). Texts are German, or English when the caller asks for it with <c>Accept-Language</c>.
 /// </summary>
@@ -52,8 +52,10 @@ public sealed class PaperPlatform(
             "/icons/icon.svg",
             Accent);
 
-        // What MatPaper uses of other apps: only the sign-in through MatIdentity, set by its variables (MATIDENTITY_*). It sends no mail and uses no other app.
+        // What MatPaper uses of other apps, each set by its variables: the sign-in through MatIdentity (MATIDENTITY_*) and a model through MatAi (MATAI_*). With
+        // the variables alone nothing is sent to MatAi: an administrator switches it on (System › App connections).
         o.Consumes(MatCapabilities.IdentityOidc, optional: true);
+        o.Consumes(MatCapabilities.AiOpenAi, optional: true);
 
         // What MatPaper adds to the home screen of a shell (Mattiverse): the app with the first views of its menu, and two widgets for administrators
         // (the numbers of the whole installation, from the tiles of /api/state).

@@ -89,6 +89,10 @@ public class EditModel : PageModel
     [BindProperty]
     public long[] SelectedTagIds { get; set; } = Array.Empty<long>();
 
+    /// <summary>What the form showed when it was drawn (<see cref="SeenValues"/>).</summary>
+    [BindProperty]
+    public string? Seen { get; set; }
+
     // Read-only facts for the preview panel.
     public Guid Token { get; private set; }
     public string? ThumbnailPath { get; private set; }
@@ -223,6 +227,7 @@ public class EditModel : PageModel
             Input.StorageLocationId = await _edits.DefaultLocationIdAsync(HttpContext.RequestAborted);
         }
 
+        Seen = SeenValues.Of(document, Input.StorageLocationId).ToJson();
         await RenderAsync(document);
         return Page();
     }
@@ -537,7 +542,24 @@ public class EditModel : PageModel
             return Forbid();
         }
 
-        var title = Input.Title?.Trim() ?? string.Empty;
+        // What was found since the page was drawn stays where the person left the field alone.
+        var unseen = new HashSet<string>(StringComparer.Ordinal);
+        var seen = SeenValues.Parse(Seen);
+        var entered = new DocumentValues
+        {
+            Title = Input.Title,
+            RecipientId = Input.HasRecipient ? Input.RecipientId : default(Posted<long?>),
+            CorrespondentId = Input.CorrespondentId,
+            DocumentTypeId = Input.DocumentTypeId,
+            DocumentDate = Input.DocumentDate,
+            ProjectId = Input.ProjectId,
+            TagIds = SelectedTagIds ?? [],
+            StorageLocationId = Input.StorageLocationId
+        };
+        entered = seen?.Rebase(entered, document, unseen) ?? entered;
+        Input.StorageLocationId = entered.StorageLocationId.Value;
+
+        var title = entered.Title?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(title))
         {
             ModelState.AddModelError("Input.Title", _l["Title is required."]);
@@ -587,17 +609,7 @@ public class EditModel : PageModel
         // The values: what the person changed is theirs from now on, the rest stays what it was.
         var oldLocationId = document.StorageLocationId;
         var notes = RecognitionNotes.Of(document);
-        await _edits.ApplyAsync(document, new DocumentValues
-        {
-            Title = title,
-            RecipientId = Input.HasRecipient ? Input.RecipientId : default(Posted<long?>),
-            CorrespondentId = Input.CorrespondentId,
-            DocumentTypeId = Input.DocumentTypeId,
-            DocumentDate = Input.DocumentDate,
-            ProjectId = Input.ProjectId,
-            TagIds = SelectedTagIds ?? [],
-            StorageLocationId = Input.StorageLocationId
-        }, notes, HttpContext.RequestAborted);
+        await _edits.ApplyAsync(document, entered, notes, HttpContext.RequestAborted);
 
         if (!document.IsStaged && Input.StorageLocationId != oldLocationId)
         {
@@ -607,13 +619,13 @@ public class EditModel : PageModel
 
         if (amounts is { } typed)
         {
-            ApplyAmounts(document, typed, notes);
+            ApplyAmounts(document, typed, seen, notes, unseen);
         }
 
         if (document.ReviewState == ReviewState.Reviewed)
         {
             // Whoever saves a document of the archive has seen it. (One in the inbox is confirmed by taking it over.)
-            DocumentEdits.Confirm(document, notes);
+            DocumentEdits.Confirm(document, notes, unseen);
         }
 
         notes.SaveTo(document);
@@ -731,7 +743,7 @@ public class EditModel : PageModel
             }
 
             // The physical move, if any, already happened above.
-            var result = await _actions.ConfirmAsync(document, Input.StorageLocationId, refile: false, HttpContext.RequestAborted);
+            var result = await _actions.ConfirmAsync(document, Input.StorageLocationId, refile: false, HttpContext.RequestAborted, unseen);
             if (!result.Success)
             {
                 this.Notify(result.Error, NoticeKind.Danger);
@@ -746,25 +758,37 @@ public class EditModel : PageModel
         return LocalRedirect(BackUrl);
     }
 
-    /// <summary>The amounts, the due date and the invoice number as typed; each is the person's when it is another one than before.</summary>
-    private void ApplyAmounts(Document document, (decimal? Gross, decimal? Net, decimal? Tax, string? Currency) typed, RecognitionNotes notes)
+    /// <summary>
+    /// The amounts, the due date and the invoice number as typed; each is the person's when it is another one than before. One they left as it was drawn keeps
+    /// what was found meanwhile.
+    /// </summary>
+    private void ApplyAmounts(
+        Document document, (decimal? Gross, decimal? Net, decimal? Tax, string? Currency) typed, SeenValues? seen, RecognitionNotes notes, HashSet<string> unseen)
     {
+        bool IsEntered<T>(string field, T value, T? shown, T now)
+        {
+            var isLeft = seen is not null && EqualityComparer<T>.Default.Equals(value, shown) && !EqualityComparer<T>.Default.Equals(value, now);
+            if (isLeft) { unseen.Add(field); }
+            return !isLeft && !EqualityComparer<T>.Default.Equals(value, now);
+        }
+
         var amounts = (typed.Gross, typed.Net, typed.Tax, typed.Currency);
-        if (amounts != (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency))
+        if (IsEntered(RecognitionField.Amount, amounts, (seen?.GrossAmount, seen?.NetAmount, seen?.TaxAmount, seen?.Currency),
+            (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency)))
         {
             (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency) = amounts;
             notes.Decided(RecognitionField.Amount, changed: true, confirm: false);
         }
 
         DateTime? due = Input.DueDate is DateTime date ? DateTime.SpecifyKind(date.Date, DateTimeKind.Utc) : null;
-        if (due != document.DueDate)
+        if (IsEntered(RecognitionField.DueDate, due, seen?.DueDate, document.DueDate))
         {
             document.DueDate = due;
             notes.Decided(RecognitionField.DueDate, changed: true, confirm: false);
         }
 
         var number = string.IsNullOrWhiteSpace(Input.InvoiceNumber) ? null : Input.InvoiceNumber.Trim();
-        if (number != document.InvoiceNumber)
+        if (IsEntered(RecognitionField.Number, number, seen?.InvoiceNumber, document.InvoiceNumber))
         {
             document.InvoiceNumber = number;
             notes.Decided(RecognitionField.Number, changed: true, confirm: false);
@@ -899,7 +923,11 @@ public class EditModel : PageModel
         }
 
         var result = await _actions.ReanalyzeAsync(document, overwrite, HttpContext.RequestAborted);
-        if (result.AnythingChanged)
+        if (result.FileUnreadable)
+        {
+            this.Notify(_l["The document file could not be read."].Value, NoticeKind.Danger);
+        }
+        else if (result.AnythingChanged)
         {
             this.Notify(result.UsedInvoiceData
                 ? _l["Re-analyzed from the structured e-invoice (XRechnung/ZUGFeRD)."].Value

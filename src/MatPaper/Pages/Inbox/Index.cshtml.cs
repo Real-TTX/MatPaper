@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Ai;
 using MatPaper.Services.Recognition;
 using Microsoft.Extensions.Localization;
 
@@ -38,6 +39,7 @@ public class IndexModel : PageModel
     private readonly DocumentEdits _edits;
     private readonly FieldReasons _reasons;
     private readonly InboxService _inbox;
+    private readonly DocumentAiQueue _ai;
     private readonly IStringLocalizer<SharedResource> _l;
 
     public IndexModel(
@@ -48,6 +50,7 @@ public class IndexModel : PageModel
         DocumentEdits edits,
         FieldReasons reasons,
         InboxService inbox,
+        DocumentAiQueue ai,
         IStringLocalizer<SharedResource> l)
     {
         _db = db;
@@ -57,6 +60,7 @@ public class IndexModel : PageModel
         _edits = edits;
         _reasons = reasons;
         _inbox = inbox;
+        _ai = ai;
         _l = l;
     }
 
@@ -153,7 +157,8 @@ public class IndexModel : PageModel
         string? ArchiveNumberPrefix,
         bool IsEInvoice,
         decimal? GrossAmount,
-        string? Currency);
+        string? Currency,
+        DateTime ChangedDate);
 
     public record LocationOption(long Id, string Name, bool IsDefault);
 
@@ -177,6 +182,19 @@ public class IndexModel : PageModel
 
         /// <summary>The page of the document; its "Back" leads to this list with its filter.</summary>
         public string EditUrl => $"/Documents/Edit?id={Row.Id}&returnUrl={Uri.EscapeDataString(Page.ListUrl)}";
+
+        /// <summary>What the form of the row shows, for <see cref="SeenValues"/>.</summary>
+        public string Seen => new SeenValues
+        {
+            Title = Row.Title,
+            RecipientId = Row.RecipientId,
+            CorrespondentId = Row.CorrespondentId,
+            DocumentTypeId = Row.DocumentTypeId,
+            DocumentDate = Row.DocumentDate,
+            ProjectId = Row.ProjectId,
+            TagIds = Row.TagIds,
+            StorageLocationId = Row.StorageLocationId ?? Page.DefaultLocationId,
+        }.ToJson();
 
         /// <summary>What the presets of the recipient put into this row, for the script that swaps them.</summary>
         public PresetState Presets => new PresetState("RecipientId", "TagIds", "ProjectId", "storageLocationId")
@@ -202,9 +220,16 @@ public class IndexModel : PageModel
         /// <summary><c>refile</c>: a found file goes where the template of its location puts it.</summary>
         public string? Mode { get; set; }
 
+        /// <summary>What the row showed when it was drawn (<see cref="SeenValues"/>).</summary>
+        public string? Seen { get; set; }
+
         public bool Refile => string.Equals(Mode, "refile", StringComparison.OrdinalIgnoreCase);
 
-        public DocumentValues ToValues() => new()
+        /// <summary>What was entered, up to date with the <paramref name="document"/>; <paramref name="unseen"/> gets what was found since the row was drawn.</summary>
+        public DocumentValues ToValues(Document document, ISet<string> unseen)
+            => SeenValues.Parse(Seen) is { } seen ? seen.Rebase(Entered, document, unseen) : Entered;
+
+        private DocumentValues Entered => new()
         {
             Title = Title,
             RecipientId = HasRecipient ? RecipientId : default(Posted<long?>),
@@ -223,7 +248,10 @@ public class IndexModel : PageModel
         await LoadAsync(ct);
     }
 
-    /// <summary>Processing state of the given documents (polled while OCR runs).</summary>
+    /// <summary>
+    /// How the documents of the list stand, asked for while the page is open: whether the text is still being read or MatAi still thinks about one, and the
+    /// version of its card (recognised again meanwhile, it is drawn again).
+    /// </summary>
     public async Task<IActionResult> OnGetStatusAsync(long[] ids, CancellationToken ct)
     {
         var wanted = ids ?? Array.Empty<long>();
@@ -232,11 +260,20 @@ public class IndexModel : PageModel
             .AsNoTracking()
             .AccessibleTo(_currentUser)
             .Where(d => wanted.Contains(d.Id))
-            .Select(d => new { d.Id, d.OcrState })
+            .Select(d => new { d.Id, d.OcrState, d.UpdateDate })
             .ToListAsync(ct);
 
-        return new JsonResult(rows.Select(r => new { id = r.Id, state = r.OcrState.ToString().ToLowerInvariant() }));
+        return new JsonResult(rows.Select(r => new
+        {
+            id = r.Id,
+            state = r.OcrState.ToString().ToLowerInvariant(),
+            version = VersionOf(r.UpdateDate),
+            busy = r.OcrState == OcrState.Pending || _ai.IsWaiting(r.Id),
+        }));
     }
+
+    /// <summary>Changes with every change of the document (text: a script cannot hold the number).</summary>
+    public static string VersionOf(DateTime changed) => changed.Ticks.ToString(global::System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The card of one document as it is now, for the page script: its text recognition is done, or an action changed it. 404: it is not in the list any more.</summary>
     public async Task<IActionResult> OnGetRowAsync(long id, CancellationToken ct)
@@ -270,11 +307,12 @@ public class IndexModel : PageModel
         }
 
         // Persist the corrections first so nothing is lost if filing fails (e.g. NAS offline).
-        await TakeOverAsync(document, [values.ToValues()], ct);
+        var unseen = new HashSet<string>(StringComparer.Ordinal);
+        await TakeOverAsync(document, [values.ToValues(document, unseen)], ct);
         await _db.SaveChangesAsync(ct);
 
         // files it, and starts the text recognition of a found file nobody has read yet
-        var result = await _actions.ConfirmAsync(document, values.StorageLocationId, values.Refile, ct);
+        var result = await _actions.ConfirmAsync(document, document.StorageLocationId ?? values.StorageLocationId, values.Refile, ct, unseen);
         return result.Success
             ? await AnswerAsync(_l["\"{0}\" taken into the archive", document.Title].Value, NoticeKind.Ok, ct, gone: [document.Id])
             : await AnswerAsync(result.Error, NoticeKind.Danger, ct);
@@ -410,9 +448,12 @@ public class IndexModel : PageModel
             MoreTagIds = bulkTagIds ?? [],
         };
         var rows = (edits ?? []).GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.Last());
+        var unseen = new Dictionary<long, IReadOnlyCollection<string>>();
         foreach (var document in documents.Where(IsOpen))
         {
-            await TakeOverAsync(document, rows.TryGetValue(document.Id, out var row) ? [row.ToValues(), forAll] : [forAll], ct);
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            await TakeOverAsync(document, rows.TryGetValue(document.Id, out var row) ? [row.ToValues(document, found), forAll] : [forAll], ct);
+            unseen[document.Id] = found;
         }
 
         await _db.SaveChangesAsync(ct);
@@ -421,7 +462,7 @@ public class IndexModel : PageModel
         {
             "ignore" => await BulkIgnoreAsync(documents, ct),
             "analyze" => await BulkAnalyzeAsync(documents, ct),
-            _ => await BulkConfirmAsync(documents, rows, string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase), allMatching, ct),
+            _ => await BulkConfirmAsync(documents, rows, unseen, string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase), allMatching, ct),
         };
     }
 
@@ -429,14 +470,14 @@ public class IndexModel : PageModel
     private static bool IsOpen(Document document) => document.ReviewState == ReviewState.Pending && document.OcrState != OcrState.Pending;
 
     private async Task<IActionResult> BulkConfirmAsync(
-        List<Document> documents, IReadOnlyDictionary<long, RowValues> rows, bool refile, bool allMatching, CancellationToken ct)
+        List<Document> documents, IReadOnlyDictionary<long, RowValues> rows, IReadOnlyDictionary<long, IReadOnlyCollection<string>> unseen, bool refile, bool allMatching, CancellationToken ct)
     {
         var filed = new List<long>();
         string? firstError = null;
         foreach (var document in documents.Where(IsOpen))
         {
             var row = rows.GetValueOrDefault(document.Id);
-            var result = await _actions.ConfirmAsync(document, row?.StorageLocationId, refile || row is { Refile: true }, ct);
+            var result = await _actions.ConfirmAsync(document, document.StorageLocationId ?? row?.StorageLocationId, refile || row is { Refile: true }, ct, unseen.GetValueOrDefault(document.Id));
             if (result.Success)
             {
                 filed.Add(document.Id);
@@ -607,7 +648,8 @@ public class IndexModel : PageModel
                 d.ArchiveNumberPrefix,
                 d.IsEInvoice,
                 d.GrossAmount,
-                d.Currency))
+                d.Currency,
+                d.UpdateDate))
             .ToListAsync(ct);
 
         await LoadOptionsAsync(ct);

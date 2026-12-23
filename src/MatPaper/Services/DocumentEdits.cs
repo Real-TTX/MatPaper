@@ -101,11 +101,12 @@ public sealed class DocumentEdits(AppDbContext db, CurrentUser user, RecipientPr
     }
 
     /// <summary>
-    /// A person has seen the document and leaves it as it is now: what was recognised counts as confirmed, and the recognition may learn from it.
+    /// A person has seen the document and leaves it as it is now: what was recognised counts as confirmed (but for <paramref name="unseen"/>, what was
+    /// found since the page was drawn), and the recognition may learn from it.
     /// </summary>
-    public static void Confirm(Document document, RecognitionNotes notes)
+    public static void Confirm(Document document, RecognitionNotes notes, IReadOnlyCollection<string> unseen)
     {
-        notes.ConfirmAll();
+        notes.ConfirmAll(unseen);
         document.IsAutoFiled = false;
     }
 

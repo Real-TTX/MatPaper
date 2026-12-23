@@ -21,7 +21,7 @@ public sealed class PlatformConnectionsTests(PaperFactory site) : IClassFixture<
         using var doc = JsonDocument.Parse(await site.CreateClient().GetStringAsync("/api"));
         var root = doc.RootElement;
         Assert.Equal(2, root.GetProperty("contract").GetInt32());
-        Assert.Equal("identity.oidc", Assert.Single(root.GetProperty("consumes").EnumerateArray()).GetProperty("capability").GetString());
+        Assert.Equal(["identity.oidc", "ai.openai"], root.GetProperty("consumes").EnumerateArray().Select(c => c.GetProperty("capability").GetString()!));
 
         var contributes = root.GetProperty("contributes");
         var launcher = Assert.Single(contributes.GetProperty("launchers").EnumerateArray());
@@ -44,11 +44,14 @@ public sealed class PlatformConnectionsTests(PaperFactory site) : IClassFixture<
         var answer = await site.Api().GetAsync("/api/connections");
         Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
         using var doc = JsonDocument.Parse(await answer.Content.ReadAsStringAsync());
-        var use = Assert.Single(doc.RootElement.GetProperty("uses").EnumerateArray());
-        Assert.Equal("identity.oidc", use.GetProperty("capability").GetString());
-        Assert.Equal("none", use.GetProperty("source").GetString());
-        Assert.True(use.GetProperty("optional").GetBoolean());
-        Assert.False(use.GetProperty("byHand").GetBoolean());
+        var uses = doc.RootElement.GetProperty("uses").EnumerateArray().ToList();
+        Assert.Equal(["identity.oidc", "ai.openai"], uses.Select(use => use.GetProperty("capability").GetString()!));
+        Assert.All(uses, use =>
+        {
+            Assert.Equal("none", use.GetProperty("source").GetString());
+            Assert.True(use.GetProperty("optional").GetBoolean());
+            Assert.False(use.GetProperty("byHand").GetBoolean());
+        });
         Assert.Empty(doc.RootElement.GetProperty("offers").EnumerateArray());
         Assert.Equal("documents", doc.RootElement.GetProperty("contributes").GetProperty("launchers")[0].GetProperty("id").GetString());
     }
@@ -96,8 +99,8 @@ public sealed class PlatformConnectionsWithIdentityTests(IdentityFactory site) :
         Assert.DoesNotContain("test-secret", text, StringComparison.Ordinal);
 
         using var doc = JsonDocument.Parse(text);
-        var use = Assert.Single(doc.RootElement.GetProperty("uses").EnumerateArray());
-        Assert.Equal(("identity.oidc", "variables"), (use.GetProperty("capability").GetString(), use.GetProperty("source").GetString()));
+        var use = doc.RootElement.GetProperty("uses").EnumerateArray().Single(u => u.GetProperty("capability").GetString() == "identity.oidc");
+        Assert.Equal("variables", use.GetProperty("source").GetString());
         var secret = use.GetProperty("values").EnumerateArray().Single(v => v.GetProperty("key").GetString() == "clientSecret");
         Assert.True(secret.GetProperty("value").GetProperty("isSet").GetBoolean());
     }

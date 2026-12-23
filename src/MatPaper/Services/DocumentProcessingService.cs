@@ -159,6 +159,7 @@ public sealed class DocumentProcessingService : BackgroundService
         }
 
         await sp.GetRequiredService<DocumentRecognitionService>().ApplyReadingAsync(documentId, reading, thumbnail, local.FilePath, ct);
+        sp.GetRequiredService<Ai.DocumentAiQueue>().Offer(documentId);
     }
 
     /// <summary>
@@ -234,7 +235,11 @@ public sealed class DocumentProcessingService : BackgroundService
                 return;
             }
 
-            await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(documentId, ct);
+            if (await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(documentId, ct))
+            {
+                // What did not change was asked about before: after a restart the whole inbox comes by here.
+                scope.ServiceProvider.GetRequiredService<Ai.DocumentAiQueue>().Offer(documentId);
+            }
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

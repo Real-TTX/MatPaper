@@ -108,6 +108,7 @@
             <form method="post" class="mat-form" novalidate>
                 <input type="hidden" asp-for="Id" />
                 <input type="hidden" asp-for="ReturnUrl" />
+                <input type="hidden" name="@SeenValues.InputName" value="@Model.Seen" />
                 <partial name="_ValidationSummary" />
 
                 <div class="mat-card">

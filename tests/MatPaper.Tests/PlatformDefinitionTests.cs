@@ -21,17 +21,15 @@ public sealed class PlatformDefinitionTests
     }
 
     [Fact]
-    public void MatPaper_consumes_only_the_sign_in_and_offers_nothing()
+    public void MatPaper_consumes_the_sign_in_and_a_model_both_optional_and_offers_nothing()
     {
         var definition = MatPlatformBuilder.Build(PaperPlatform.Describe, "en");
         Assert.Equal(MatApiDefinition.ContractVersion, definition.Contract);
         Assert.Equal(2, definition.Contract);
         Assert.Empty(definition.Provides);
 
-        // MatPaper sends no mail (MailKit only reads mailboxes) and uses no other app: the sign-in through MatIdentity is all, and optional.
-        var identity = Assert.Single(definition.Consumes);
-        Assert.Equal(MatCapabilities.IdentityOidc, identity.Capability);
-        Assert.True(identity.Optional);
+        Assert.Equal([MatCapabilities.IdentityOidc, MatCapabilities.AiOpenAi], definition.Consumes.Select(c => c.Capability));
+        Assert.All(definition.Consumes, c => Assert.True(c.Optional));
     }
 
     [Fact]

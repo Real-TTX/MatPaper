@@ -41,6 +41,10 @@ jobs:
       - name: Build
         run: dotnet build MatPaper.slnx -c Release --no-restore
 
+      # The tests of the text recognition read letters with the real tesseract, the languages of the image (Dockerfile).
+      - name: Install tesseract
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd
+
       - name: Test
         env:
           MATPAPER_TEST_DB: Host=localhost;Port=5432;Database=postgres;Username=postgres;Password=matpaper

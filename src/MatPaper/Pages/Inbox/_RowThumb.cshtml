@@ -1,7 +1,6 @@
 @model MatPaper.Pages.Inbox.IndexModel.RowContext
 @{
     var row = Model.Row;
-    var back = Model.Page.ShowingIgnored ? "%2FInbox%3FState%3Dignored" : "%2FInbox";
 }
 @if (row.ThumbnailPath == null)
 {
@@ -14,7 +13,7 @@ else
        for a click with a modifier key (a new tab) and for a browser without script. *@
     <a class="mp-inbox-item__thumb" href="/Documents/@row.Token/view" target="_blank" rel="noopener" title='@L["Preview"]'
        data-viewer-token="@row.Token" data-viewer-title="@row.Title"
-       data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="/Documents/Edit?id=@row.Id&returnUrl=@back" data-doc-preview-share="true">
+       data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="@Model.EditUrl" data-doc-preview-share="true">
         <img src="/Documents/@row.Token/thumb" alt="" width="52" height="68" />
         <span class="mp-inbox-item__eye" aria-hidden="true"><mp-icon name="eye" /></span>
     </a>

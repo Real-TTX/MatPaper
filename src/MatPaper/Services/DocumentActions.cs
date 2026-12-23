@@ -1,5 +1,6 @@
 using MatPaper.Data;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
@@ -41,13 +42,26 @@ public sealed class DocumentActions(
     /// <summary>
     /// The inbox's "Confirm": files the document (out of the staging area into <paramref name="storageLocationId"/>, else its target or the default; a found
     /// file stays where it is unless <paramref name="refile"/> moves it where the template of its location puts it), marks it reviewed and – for a found file
-    /// nobody has read yet – starts its text recognition now. The document must wait in the inbox and not be in the middle of its processing.
+    /// nobody has read yet – starts its text recognition now. What was recognised counts as confirmed from then on (<see cref="DocumentEdits.Confirm"/>).
+    /// The document must wait in the inbox and not be in the middle of its processing.
     /// </summary>
     public async Task<FilingResult> ConfirmAsync(Document document, long? storageLocationId, bool refile, CancellationToken ct)
     {
         var mode = document.IsStaged ? FilingMode.FromStaging : refile ? FilingMode.RefileByTemplate : FilingMode.KeepInPlace;
+        var before = (document.Recognition, document.IsAutoFiled);
+        var notes = RecognitionNotes.Of(document);
+        DocumentEdits.Confirm(document, notes);
+        notes.SaveTo(document);
+
         var result = await filing.FileAsync(document, storageLocationId, mode, user.UserId, ct);
-        if (result.Success && document.OcrState == OcrState.Deferred)
+        if (!result.Success)
+        {
+            // It still waits in the inbox, with its suggestions as they were.
+            (document.Recognition, document.IsAutoFiled) = before;
+            return result;
+        }
+
+        if (document.OcrState == OcrState.Deferred)
         {
             // A found file has never been looked at. Confirming one is a deliberate, single-document act, so this is the moment to read it.
             document.OcrState = OcrState.Pending;
@@ -101,6 +115,25 @@ public sealed class DocumentActions(
 
         document.OcrState = OcrState.Pending;
         document.UpdateDate = DateTime.UtcNow;
+        await db.SaveChangesAsync(ct);
+        queue.Enqueue(document.Id);
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the text of the file again, from the first page on (a scan was read badly, or not at all); the fields nobody decided are recognised from it
+    /// afterwards. False while the document is being processed anyway.
+    /// </summary>
+    public async Task<bool> ReadAgainAsync(Document document, CancellationToken ct)
+    {
+        if (document.OcrState == OcrState.Pending)
+        {
+            return false;
+        }
+
+        document.OcrState = OcrState.Pending;
+        document.UpdateDate = DateTime.UtcNow;
+        document.UpdateUserId = user.UserId;
         await db.SaveChangesAsync(ct);
         queue.Enqueue(document.Id);
         return true;

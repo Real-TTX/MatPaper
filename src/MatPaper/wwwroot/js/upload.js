@@ -173,7 +173,7 @@
 
     function meta(single) {
         var data = new FormData(form);
-        var out = { correspondentId: data.get("CorrespondentId"), documentTypeId: data.get("DocumentTypeId"), projectId: data.get("ProjectId") };
+        var out = { recipientId: data.get("RecipientId"), correspondentId: data.get("CorrespondentId"), documentTypeId: data.get("DocumentTypeId"), projectId: data.get("ProjectId") };
         out.tagIds = data.getAll("TagIds").filter(Boolean).join(",");
         out.title = single ? (data.get("Title") || "") : "";
         return out;
@@ -239,6 +239,7 @@
     }
 
     function addMeta(data, m) {
+        data.append("recipientId", m.recipientId || "");
         data.append("correspondentId", m.correspondentId || "");
         data.append("documentTypeId", m.documentTypeId || "");
         data.append("projectId", m.projectId || "");

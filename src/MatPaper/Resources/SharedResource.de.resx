@@ -69,7 +69,6 @@
   <data name="— Unchanged —" xml:space="preserve"><value>— Unverändert —</value></data>
   <data name="&quot;{0}&quot; cannot be restored: its file was deleted with it." xml:space="preserve"><value>„{0}“ lässt sich nicht wiederherstellen: die Datei wurde mitgelöscht.</value></data>
   <data name="&quot;{0}&quot; could not be stored." xml:space="preserve"><value>„{0}“ konnte nicht gespeichert werden.</value></data>
-  <data name="&quot;{0}&quot; filed." xml:space="preserve"><value>„{0}“ abgelegt.</value></data>
   <data name="&quot;{0}&quot; is still being processed — try again in a moment." xml:space="preserve"><value>„{0}“ wird noch verarbeitet — bitte gleich erneut versuchen.</value></data>
   <data name="&quot;{0}&quot; restored." xml:space="preserve"><value>„{0}“ wiederhergestellt.</value></data>
   <data name="&quot;{0}&quot; was skipped as a duplicate of an existing document." xml:space="preserve"><value>„{0}“ wurde als Duplikat eines vorhandenen Dokuments übersprungen.</value></data>
@@ -144,7 +143,6 @@
   <data name="Attachment extensions" xml:space="preserve"><value>Anhang-Dateiendungen</value></data>
   <data name="Attachments" xml:space="preserve"><value>Anhänge</value></data>
   <data name="Attachments from a mailbox; folders stay on the server." xml:space="preserve"><value>Anhänge aus einem Postfach; die Ordner bleiben auf dem Server.</value></data>
-  <data name="Auto-assign type, correspondent and date (from XRechnung/ZUGFeRD data if present, else the text)" xml:space="preserve"><value>Typ, Korrespondent und Datum automatisch zuordnen (aus XRechnung-/ZUGFeRD-Daten, sonst aus dem Text)</value></data>
   <data name="Back" xml:space="preserve"><value>Zurück</value></data>
   <data name="Back to home" xml:space="preserve"><value>Zur Startseite</value></data>
   <data name="Back to the dashboard" xml:space="preserve"><value>Zurück zur Übersicht</value></data>
@@ -268,7 +266,6 @@
   <data name="File size" xml:space="preserve"><value>Dateigröße</value></data>
   <data name="File to" xml:space="preserve"><value>Ablegen in</value></data>
   <data name="File types to search for" xml:space="preserve"><value>Zu suchende Dateitypen</value></data>
-  <data name="Filed and marked as reviewed." xml:space="preserve"><value>Abgelegt und als geprüft markiert.</value></data>
   <data name="Files" xml:space="preserve"><value>Dateien</value></data>
   <data name="files here, or" xml:space="preserve"><value>oder</value></data>
   <data name="Filing" xml:space="preserve"><value>Ablage</value></data>
@@ -361,7 +358,6 @@
   <data name="Name or path" xml:space="preserve"><value>Name oder Pfad</value></data>
   <data name="Name or username" xml:space="preserve"><value>Name oder Benutzername</value></data>
   <data name="Name, pattern or notes" xml:space="preserve"><value>Name, Muster oder Notizen</value></data>
-  <data name="Narrow the list with a filter before taking everything over." xml:space="preserve"><value>Vor dem Übernehmen aller Einträge bitte die Liste filtern.</value></data>
   <data name="Needs review" xml:space="preserve"><value>Zu prüfen</value></data>
   <data name="Network error" xml:space="preserve"><value>Netzwerkfehler</value></data>
   <data name="Network share (SMB)" xml:space="preserve"><value>Netzwerkfreigabe (SMB)</value></data>
@@ -427,7 +423,6 @@
   <data name="Origin" xml:space="preserve"><value>Herkunft</value></data>
   <data name="Original file" xml:space="preserve"><value>Originaldatei</value></data>
   <data name="Overview" xml:space="preserve"><value>Übersicht</value></data>
-  <data name="overwrite existing" xml:space="preserve"><value>vorhandene überschreiben</value></data>
   <data name="Owner" xml:space="preserve"><value>Besitzer</value></data>
   <data name="Page not found" xml:space="preserve"><value>Seite nicht gefunden</value></data>
   <data name="Pages" xml:space="preserve"><value>Seiten</value></data>
@@ -452,7 +447,6 @@
   <data name="Preset metadata" xml:space="preserve"><value>Vorgaben für die Dokumente</value></data>
   <data name="Preview" xml:space="preserve"><value>Vorschau</value></data>
   <data name="Processed" xml:space="preserve"><value>Verarbeitet</value></data>
-  <data name="Processing finished" xml:space="preserve"><value>Verarbeitung abgeschlossen</value></data>
   <data name="Processing…" xml:space="preserve"><value>Wird verarbeitet…</value></data>
   <data name="Project" xml:space="preserve"><value>Projekt</value></data>
   <data name="Projects" xml:space="preserve"><value>Projekte</value></data>
@@ -745,7 +739,6 @@
   <data name="Also used for matching." xml:space="preserve"><value>Wird auch zum Zuordnen verwendet.</value></data>
   <data name="Alternative names or a regex, comma-separated." xml:space="preserve"><value>Alternative Namen oder ein regulärer Ausdruck, kommagetrennt.</value></data>
   <data name="Alternative terms or a regex, comma-separated, e.g. invoice, faktura." xml:space="preserve"><value>Alternative Begriffe oder ein regulärer Ausdruck, kommagetrennt, z. B. Rechnung, Faktura.</value></data>
-  <data name="Auto-assign type, correspondent and date" xml:space="preserve"><value>Typ, Korrespondent und Datum automatisch zuordnen</value></data>
   <data name="PDF or images." xml:space="preserve"><value>PDF oder Bilder.</value></data>
   <data name="Shared with you." xml:space="preserve"><value>Mit dir geteilt.</value></data>
   <data name="Optional: Drive folder ID. Empty means the whole My Drive." xml:space="preserve"><value>Optional: Drive-Ordner-ID. Leer = ganzes „My Drive“.</value></data>
@@ -755,7 +748,6 @@
   <data name="Needed for sign-in with Google and Microsoft (OAuth)." xml:space="preserve"><value>Nötig für die Anmeldung bei Google und Microsoft (OAuth).</value></data>
   <data name="Used for the sign-in page and for users without their own choice." xml:space="preserve"><value>Gilt für die Anmeldeseite und für Benutzer ohne eigene Wahl.</value></data>
   <data name="Changes to these values need a restart." xml:space="preserve"><value>Änderungen an diesen Werten brauchen einen Neustart.</value></data>
-  <data name="Taken over without text recognition." xml:space="preserve"><value>Ohne Texterkennung übernommen.</value></data>
   <data name="Search started for &quot;{0}&quot;." xml:space="preserve"><value>Suche für „{0}“ gestartet.</value></data>
   <data name="Search started for {0} storage location(s)." xml:space="preserve"><value>Suche für {0} Speicherort(e) gestartet.</value></data>
   <data name="Period" xml:space="preserve"><value>Zeitraum</value></data>
@@ -1329,8 +1321,6 @@
   <data name="Amount" xml:space="preserve"><value>Betrag</value></data>
   <data name="Amount (highest first)" xml:space="preserve"><value>Betrag (höchster zuerst)</value></data>
   <data name="Amount (lowest first)" xml:space="preserve"><value>Betrag (niedrigster zuerst)</value></data>
-  <data name="Amount from the e-invoice" xml:space="preserve"><value>Betrag aus der E-Rechnung</value></data>
-  <data name="Amount read from the text: check it when you confirm" xml:space="preserve"><value>Betrag aus dem Text gelesen: beim Bestätigen prüfen</value></data>
   <data name="An AI assistant connects to the MCP server at {0} with the same key, for example in Claude Code:" xml:space="preserve"><value>Ein KI-Assistent verbindet sich mit demselben Schlüssel mit dem MCP-Server unter {0}, zum Beispiel in Claude Code:</value></data>
   <data name="At most 100 characters." xml:space="preserve"><value>Höchstens 100 Zeichen.</value></data>
   <data name="At most {0} documents fit in one export; narrow the filter (for example to one year)." xml:space="preserve"><value>In einen Export passen höchstens {0} Dokumente; grenzen Sie den Filter ein (zum Beispiel auf ein Jahr).</value></data>
@@ -1415,15 +1405,10 @@
   <data name="filingMode only goes with review: reviewed." xml:space="preserve"><value>filingMode gibt es nur zusammen mit review: reviewed.</value></data>
   <data name="view is web or api." xml:space="preserve"><value>view ist web oder api.</value></data>
   <data name="review is &quot;reviewed&quot;, &quot;pending&quot; or &quot;ignored&quot;." xml:space="preserve"><value>review ist „reviewed“, „pending“ oder „ignored“.</value></data>
-  <data name="Suggested because it is like a confirmed document of {0}." xml:space="preserve"><value>Vorgeschlagen, weil es einem bestätigten Dokument von {0} ähnelt.</value></data>
-  <data name="Suggested because it is like {0} confirmed documents of {1}." xml:space="preserve"><value>Vorgeschlagen, weil es {0} bestätigten Dokumenten von {1} ähnelt.</value></data>
-  <data name="Most alike: {0} ({1} % similar)." xml:space="preserve"><value>Am ähnlichsten: {0} ({1} % ähnlich).</value></data>
-  <data name="Same {0}." xml:space="preserve"><value>Gleiche {0}.</value></data>
   <data name="IBAN" xml:space="preserve"><value>IBAN</value></data>
   <data name="tax number" xml:space="preserve"><value>Steuernummer</value></data>
   <data name="web address" xml:space="preserve"><value>Webadresse</value></data>
   <data name="customer number" xml:space="preserve"><value>Kundennummer</value></data>
-  <data name="The type comes from there as well." xml:space="preserve"><value>Der Typ stammt ebenfalls von dort.</value></data>
   <data name="Server" xml:space="preserve"><value>Server</value></data>
   <data name="Mail" xml:space="preserve"><value>Mail</value></data>
   <data name="Saved." xml:space="preserve"><value>Gespeichert.</value></data>
@@ -1496,4 +1481,66 @@
   <data name="The last number range cannot be deleted. Switch the archive numbers off instead." xml:space="preserve"><value>Der letzte Nummernkreis kann nicht gelöscht werden. Schalte stattdessen die Archivnummern aus.</value></data>
   <data name="{0} document(s) have a number in this range: it cannot be deleted." xml:space="preserve"><value>{0} Dokument(e) haben eine Nummer in diesem Nummernkreis: Er kann nicht gelöscht werden.</value></data>
   <data name="There is no number range with the letters {0}." xml:space="preserve"><value>Es gibt keinen Nummernkreis mit den Buchstaben {0}.</value></data>
+  <data name="Recipient" xml:space="preserve"><value>Empfänger</value></data>
+  <data name="No recipient" xml:space="preserve"><value>Ohne Empfänger</value></data>
+  <data name="For {0}" xml:space="preserve"><value>Für {0}</value></data>
+  <data name="Title, file name, correspondent or recipient" xml:space="preserve"><value>Titel, Dateiname, Korrespondent oder Empfänger</value></data>
+  <data name="Create recipients so that documents are assigned to them" xml:space="preserve"><value>Empfänger anlegen, damit Dokumente zugeordnet werden</value></data>
+  <data name="Please check" xml:space="preserve"><value>Bitte prüfen</value></data>
+  <data name="Select {0} of {1}" xml:space="preserve"><value>{0} von {1} auswählen</value></data>
+  <data name="&quot;{0}&quot; is ready" xml:space="preserve"><value>„{0}“ ist fertig gelesen</value></data>
+  <data name="&quot;{0}&quot; taken into the archive" xml:space="preserve"><value>„{0}“ in das Archiv übernommen</value></data>
+  <data name="&quot;{0}&quot; ignored" xml:space="preserve"><value>„{0}“ ignoriert</value></data>
+  <data name="&quot;{0}&quot; is back in the inbox" xml:space="preserve"><value>„{0}“ ist zurück im Eingang</value></data>
+  <data name="&quot;{0}&quot; deleted" xml:space="preserve"><value>„{0}“ gelöscht</value></data>
+  <data name="&quot;{0}&quot; is not in the inbox any more." xml:space="preserve"><value>„{0}“ ist nicht mehr im Eingang.</value></data>
+  <data name="{0} still in the inbox" xml:space="preserve"><value>{0} noch im Eingang</value></data>
+  <data name="{0} document(s) analyzed again." xml:space="preserve"><value>{0} Dokument(e) neu analysiert.</value></data>
+  <data name="Read text again" xml:space="preserve"><value>Text neu lesen</value></data>
+  <data name="The text is read again." xml:space="preserve"><value>Der Text wird neu gelesen.</value></data>
+  <data name="Fills what is empty or only suggested" xml:space="preserve"><value>Füllt, was leer oder nur vorgeschlagen ist</value></data>
+  <data name="Re-analyze and overwrite" xml:space="preserve"><value>Neu analysieren und überschreiben</value></data>
+  <data name="Recognize all fields again? Values that were entered by hand are replaced as well." xml:space="preserve"><value>Alle Felder neu erkennen? Auch von Hand eingetragene Werte werden ersetzt.</value></data>
+  <data name="Overwrite" xml:space="preserve"><value>Überschreiben</value></data>
+  <data name="Preset of {0}: {1}" xml:space="preserve"><value>Vorauswahl von {0}: {1}</value></data>
+  <data name="Preset of {0}" xml:space="preserve"><value>Vorauswahl von {0}</value></data>
+  <data name="Preset of the recipient" xml:space="preserve"><value>Vorauswahl des Empfängers</value></data>
+  <data name="Set by the import" xml:space="preserve"><value>Vom Import gesetzt</value></data>
+  <data name="Suggested by MatAi: {0}" xml:space="preserve"><value>Von MatAi vorgeschlagen: {0}</value></data>
+  <data name="Suggested by MatAi" xml:space="preserve"><value>Von MatAi vorgeschlagen</value></data>
+  <data name="As with {0} confirmed documents" xml:space="preserve"><value>Wie bei {0} bestätigten Dokumenten</value></data>
+  <data name="As with a confirmed document" xml:space="preserve"><value>Wie bei einem bestätigten Dokument</value></data>
+  <data name="{0}, for example" xml:space="preserve"><value>{0}, zum Beispiel</value></data>
+  <data name="same {0}" xml:space="preserve"><value>gleiche {0}</value></data>
+  <data name="mail address" xml:space="preserve"><value>Mailadresse</value></data>
+  <data name="As with the other documents of this correspondent" xml:space="preserve"><value>Wie bei den anderen Dokumenten dieses Korrespondenten</value></data>
+  <data name="Buyer of the e-invoice: {0}" xml:space="preserve"><value>Käufer der E-Rechnung: {0}</value></data>
+  <data name="Buyer of the e-invoice" xml:space="preserve"><value>Käufer der E-Rechnung</value></data>
+  <data name="Seller of the e-invoice: {0}" xml:space="preserve"><value>Verkäufer der E-Rechnung: {0}</value></data>
+  <data name="Seller of the e-invoice" xml:space="preserve"><value>Verkäufer der E-Rechnung</value></data>
+  <data name="From the e-invoice" xml:space="preserve"><value>Aus der E-Rechnung</value></data>
+  <data name="VAT ID {0} found" xml:space="preserve"><value>USt-IdNr. {0} gefunden</value></data>
+  <data name="VAT ID found" xml:space="preserve"><value>USt-IdNr. gefunden</value></data>
+  <data name="Tax number {0} found" xml:space="preserve"><value>Steuernummer {0} gefunden</value></data>
+  <data name="Tax number found" xml:space="preserve"><value>Steuernummer gefunden</value></data>
+  <data name="IBAN {0} found" xml:space="preserve"><value>IBAN {0} gefunden</value></data>
+  <data name="IBAN found" xml:space="preserve"><value>IBAN gefunden</value></data>
+  <data name="Customer number {0} found" xml:space="preserve"><value>Kundennummer {0} gefunden</value></data>
+  <data name="Customer number found" xml:space="preserve"><value>Kundennummer gefunden</value></data>
+  <data name="Mail address {0} found" xml:space="preserve"><value>Mailadresse {0} gefunden</value></data>
+  <data name="Mail address found" xml:space="preserve"><value>Mailadresse gefunden</value></data>
+  <data name="Name and address in the address field" xml:space="preserve"><value>Name und Anschrift im Adressfeld</value></data>
+  <data name="Name in the text: {0}" xml:space="preserve"><value>Name im Text: {0}</value></data>
+  <data name="Name in the text" xml:space="preserve"><value>Name im Text</value></data>
+  <data name="Is the sender of this letter" xml:space="preserve"><value>Ist der Absender dieses Schreibens</value></data>
+  <data name="This letter was written to them" xml:space="preserve"><value>Das Schreiben ging an diese Adresse</value></data>
+  <data name="Keyword in the text: {0}" xml:space="preserve"><value>Stichwort im Text: {0}</value></data>
+  <data name="Keyword in the text" xml:space="preserve"><value>Stichwort im Text</value></data>
+  <data name="In the text: {0}" xml:space="preserve"><value>Im Text: {0}</value></data>
+  <data name="Read from the text" xml:space="preserve"><value>Aus dem Text gelesen</value></data>
+  <data name="Subject line of the letter" xml:space="preserve"><value>Betreffzeile des Schreibens</value></data>
+  <data name="At the top of the letter: {0}" xml:space="preserve"><value>Oben im Schreiben: {0}</value></data>
+  <data name="At the top of the letter" xml:space="preserve"><value>Oben im Schreiben</value></data>
+  <data name="From the file name" xml:space="preserve"><value>Aus dem Dateinamen</value></data>
+  <data name="Known by its details" xml:space="preserve"><value>An den Angaben erkannt</value></data>
 </root>

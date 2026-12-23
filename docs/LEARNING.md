@@ -32,13 +32,13 @@ The type of the most alike document is taken from a likeness of **type** (0.6).
 
 ## What the inbox shows
 
-Under the fields of a row whose correspondent the learning gives (whoever set it — the analysis, the inbox or the user):
+Every field the recognition filled says why, in one sentence made from the note stored with the document
+(`Document.Recognition`, `Services/Recognition/FieldReasons.cs`). Under the correspondent the learning gives:
 
-> Suggested because it is like 3 confirmed documents of **Telefon & Internet**. Most alike: *Telefonrechnung März* (100 %
-> similar). Same customer number, VAT ID, web address. The type comes from there as well.
+> As with 3 confirmed documents (same customer number, VAT ID, web address), for example *Telefonrechnung März*
 
-"Documents" are those of that correspondent the new one resembles (at least the key likeness) or shares an identifier with;
-the most alike opens in a new tab to compare. When the user picks another correspondent, the line goes (`inbox.js`).
+The example opens in a new tab to compare; its title is only shown to somebody who may open it. Another value in the field
+hides the sentence, the same one shows it again (`matpaper.js`). Nothing is worked out or changed by opening the page.
 German and English (`Resources/SharedResource.de.resx`).
 
 ## Measured (December 2026)

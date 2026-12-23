@@ -1,0 +1,8 @@
+@model IReadOnlyList<MatPaper.Services.Recognition.RecipientChoice>
+@* The presets of every recipient, once per page, for the script that swaps them when another recipient is chosen (matpaper.js). *@
+<div data-recipient-presets data-t-given='@L["Preset of {0}: {1}"]' hidden>
+    @foreach (var recipient in Model)
+    {
+        <span data-recipient="@recipient.Id" data-name="@recipient.Name" data-tags="@recipient.TagIds" data-project="@recipient.ProjectId" data-location="@recipient.StorageLocationId"></span>
+    }
+</div>

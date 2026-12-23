@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Razor.TagHelpers;
 
 namespace MatPaper.Controls;
@@ -34,6 +35,10 @@ public sealed class DateTagHelper : TagHelper
     [HtmlAttributeName("clearable")]
     public bool Clearable { get; set; } = true;
 
+    /// <summary>Why the field has its value (<c>_FieldReason</c>); it stands under the control.</summary>
+    [HtmlAttributeName("reason")]
+    public IHtmlContent? Reason { get; set; }
+
     public override void Process(TagHelperContext context, TagHelperOutput output)
     {
         string id = string.IsNullOrEmpty(Id) ? Name : Id;
@@ -46,6 +51,7 @@ public sealed class DateTagHelper : TagHelper
             $"<label class=\"mat-label\" for=\"{Enc(id)}\">{Enc(Label)}</label>" +
             $"<div class=\"mat-picker\" data-picker=\"date\"{(Clearable ? " data-clearable" : string.Empty)}{(string.IsNullOrEmpty(Placeholder) ? string.Empty : $" data-placeholder=\"{Enc(Placeholder)}\"")}>" +
             $"<input class=\"mat-picker__input\" id=\"{Enc(id)}\" name=\"{Enc(Name)}\" value=\"{Enc(value)}\" /></div>" +
+            Ui.Html(Reason) +
             $"<span class=\"mat-error\" id=\"{Enc(id)}-error\" aria-live=\"polite\"></span>");
     }
 

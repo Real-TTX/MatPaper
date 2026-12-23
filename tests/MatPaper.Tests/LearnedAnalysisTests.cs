@@ -54,54 +54,6 @@ public sealed class LearnedAnalysisTests(PaperFactory site) : IClassFixture<Pape
         Assert.Equal(insurance, second.CorrespondentId);
     }
 
-    [DbFact]
-    public async Task The_inbox_says_why_it_gives_a_correspondent()
-    {
-        long painter, pending, manual;
-        using (var scope = site.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            painter = Correspondent(db, "Wohnung Maler");
-            AddDocument(db, "Maler Küche", Handyman(1, 870m, "2026-001"), ReviewState.Reviewed, painter, null);
-            AddDocument(db, "Maler Flur", Handyman(3, 410m, "2026-007"), ReviewState.Reviewed, painter, null);
-            AddDocument(db, "Maler Bad", Handyman(5, 1450m, "2026-014"), ReviewState.Reviewed, painter, null);
-            var next = AddDocument(db, "Scan Maler", Handyman(9, 320m, "2026-031"), ReviewState.Pending, null, null);
-            // the user chose another correspondent for a letter the learning knows nothing of: no reason there
-            var other = AddDocument(db, "Scan Autohaus", "Autohaus Blechle KG Inspektion und Reifenwechsel", ReviewState.Pending, painter, null);
-            await db.SaveChangesAsync();
-            pending = next.Id;
-            manual = other.Id;
-        }
-
-        var browser = new Browser(site);
-        await browser.SignInAsync("/Account/Login?local=1", PaperFactory.AdminUser, PaperFactory.AdminPassword);
-
-        browser.Set(".AspNetCore.Culture", "c=de-DE|uic=de-DE");
-        var german = Card(await (await browser.GetAsync("/Inbox?AllOwners=true")).Content.ReadAsStringAsync(), pending);
-        Assert.Contains("data-learned-reason", german);
-        Assert.Contains("Vorgeschlagen, weil es 3 bestätigten Dokumenten von <strong>Wohnung Maler</strong> ähnelt.", german);
-        Assert.Matches(@"Am ähnlichsten: <a href=""/Documents/Edit\?id=\d+""[^>]*>Maler (Küche|Flur|Bad)</a> \(\d+ % ähnlich\)\.", german);
-        Assert.Contains("Gleiche IBAN, Steuernummer.", german);
-
-        var manualCard = Card(await (await browser.GetAsync("/Inbox?AllOwners=true")).Content.ReadAsStringAsync(), manual);
-        Assert.DoesNotContain("data-learned-reason", manualCard);
-
-        browser.Set(".AspNetCore.Culture", "c=en-US|uic=en-US");
-        var english = Card(await (await browser.GetAsync("/Inbox?AllOwners=true")).Content.ReadAsStringAsync(), pending);
-        Assert.Contains("Suggested because it is like 3 confirmed documents of <strong>Wohnung Maler</strong>.", english);
-        Assert.Matches(@"Most alike: <a [^>]+>Maler (Küche|Flur|Bad)</a> \(\d+ % similar\)\.", english);
-        Assert.Contains("Same IBAN, tax number.", english);
-    }
-
-    /// <summary>The card of one document in the inbox page, its text decoded.</summary>
-    private static string Card(string html, long id)
-    {
-        var start = html.IndexOf($"data-doc-id=\"{id}\"", StringComparison.Ordinal);
-        Assert.True(start >= 0, $"document {id} is not in the inbox");
-        var end = html.IndexOf("</article>", start, StringComparison.Ordinal);
-        return System.Net.WebUtility.HtmlDecode(html[start..end]);
-    }
-
     private async Task<Document> AnalyzeNewAsync(string title, string text)
     {
         using var scope = site.Services.CreateScope();

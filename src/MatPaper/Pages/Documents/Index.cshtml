@@ -17,6 +17,12 @@
         <mp-toolbar-search name="Search" value="@Model.Search" placeholder='@L["Full-text search"]' />
         <mp-view-switch current="@Model.View" />
 
+        @if (Model.HasRecipients)
+        {
+            <mp-picker create="false" asp-for="RecipientIds" label='@L["Recipient"]' multiple="true" placeholder='@L["All"]'
+                       asp-items="@(new[] { new SelectListItem(L["No recipient"].Value, "0") }.Concat(Model.Recipients.Select(r => new SelectListItem(r.Name, r.Id.ToString()))))" />
+        }
+
         <mp-picker create="false" asp-for="CorrespondentIds" label='@L["Correspondent"]' multiple="true" placeholder='@L["All"]'
                    asp-items="@(new[] { new SelectListItem(L["No correspondent"].Value, "0") }.Concat(Model.Correspondents.Select(c => new SelectListItem(c.Name, c.Id.ToString()))))" />
 
@@ -117,6 +123,10 @@
                 <tr>
                     <th scope="col"><span class="mat-sr-only">@L["Preview"]</span></th>
                     <th scope="col">@L["Title"]</th>
+                    @if (Model.HasRecipients)
+                    {
+                        <th scope="col" class="mat-hide-sm mp-hide-md">@L["Recipient"]</th>
+                    }
                     <th scope="col" class="mat-hide-sm">@L["Correspondent"]</th>
                     <th scope="col" class="mat-hide-sm">@L["Type"]</th>
                     <th scope="col" class="mat-hide-sm mp-hide-md">@L["Project"]</th>
@@ -172,7 +182,7 @@
                                     {
                                         <span class="mat-pill mat-pill--plain" data-tip='@L["Structured invoice data (XRechnung / ZUGFeRD)"]'>@L["E-invoice"]</span>
                                     }
-                                    <small class="mp-doc-sub">@(d.Correspondent?.Name ?? "—")@(d.DocumentType != null ? " · " + d.DocumentType.Name : "")@(Model.AsnText(d) is { } subNumber ? " · " + subNumber : "")@(d.GrossAmount is decimal subAmount ? " · " + Fmt.Money(subAmount, d.Currency) : "")</small>
+                                    <small class="mp-doc-sub">@(d.Correspondent?.Name ?? "—")@(d.Recipient != null ? " · " + L["For {0}", d.Recipient.Name].Value : "")@(d.DocumentType != null ? " · " + d.DocumentType.Name : "")@(Model.AsnText(d) is { } subNumber ? " · " + subNumber : "")@(d.GrossAmount is decimal subAmount ? " · " + Fmt.Money(subAmount, d.Currency) : "")</small>
                                     @if (rowTags.Count > 0)
                                     {
                                         <span class="mp-doc-tags">
@@ -185,6 +195,10 @@
                                 </span>
                             </div>
                         </td>
+                        @if (Model.HasRecipients)
+                        {
+                            <td class="mat-hide-sm mp-hide-md">@(d.Recipient?.Name ?? "—")</td>
+                        }
                         <td class="mat-hide-sm">@(d.Correspondent?.Name ?? "—")</td>
                         <td class="mat-hide-sm">@(d.DocumentType?.Name ?? "—")</td>
                         <td class="mat-hide-sm mp-hide-md">
@@ -279,6 +293,10 @@
                         else
                         {
                             <a class="mp-doc__title" href="/Documents/Edit?id=@d.Id" title="@d.Title">@d.Title</a>
+                        }
+                        @if (d.Recipient != null)
+                        {
+                            <span class="mp-doc__for" title="@d.Recipient.Name">@L["For {0}", d.Recipient.Name]</span>
                         }
                         <div class="mp-doc__meta">
                             @if (d.DocumentType != null)

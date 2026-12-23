@@ -1,4 +1,5 @@
 @using MatPaper.Data
+@using MatPaper.Services.Recognition
 @model MatPaper.Pages.Inbox.IndexModel.RowContext
 @{
     var m = Model.Page;
@@ -32,7 +33,15 @@
     }
     @if (row.GrossAmount is decimal amount)
     {
-        <span class="mat-pill mat-pill--plain mat-mono" data-tip='@(row.IsEInvoice ? L["Amount from the e-invoice"].Value : L["Amount read from the text: check it when you confirm"].Value)'>@Fmt.Money(amount, row.Currency)</span>
+        var why = Model.Reasons.Of(RecognitionField.Amount, string.Empty, L["Amount"].Value, amount) with { Pill = Fmt.Money(amount, row.Currency) };
+        if (why.Lines.Count > 0)
+        {
+            <partial name="_FieldReason" model="why" />
+        }
+        else
+        {
+            <span class="mat-pill mat-pill--plain mat-mono"><span class="mat-sr-only">@L["Amount"] </span>@Fmt.Money(amount, row.Currency)</span>
+        }
     }
     @if (m.AsnEnabled && row.ArchiveSerialNumber is long asn)
     {

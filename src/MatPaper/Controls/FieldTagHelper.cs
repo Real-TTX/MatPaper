@@ -2,7 +2,6 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Net;
 using System.Text;
-using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
@@ -138,6 +137,10 @@ public sealed class FieldTagHelper : TagHelper
     [HtmlAttributeName("browse-root")]
     public string? BrowseRoot { get; set; }
 
+    /// <summary>Why the field has its value (<c>_FieldReason</c>); it stands under the control.</summary>
+    [HtmlAttributeName("reason")]
+    public IHtmlContent? Reason { get; set; }
+
     [HtmlAttributeNotBound]
     [ViewContext]
     public ViewContext ViewContext { get; set; } = default!;
@@ -234,6 +237,7 @@ public sealed class FieldTagHelper : TagHelper
             html.Append($"<span class=\"mat-hint\" id=\"{Enc(id)}-hint\">{Enc(Help)}</span>");
         }
 
+        html.Append(Ui.Html(Reason));
         html.Append($"<span class=\"mat-error\" id=\"{Enc(id)}-error\" aria-live=\"polite\">{Enc(error)}</span>");
         output.Content.SetHtmlContent(html.ToString());
     }
@@ -261,16 +265,16 @@ public sealed class FieldTagHelper : TagHelper
             : $"<span class=\"mat-check__text\"><strong>{Enc(labelText)}</strong><small class=\"mat-muted\">{Enc(Help)}</small></span>";
         if (kind == "switch")
         {
-            html.Append("<label class=\"mat-switch\">").Append(Render(checkbox)).Append("<span class=\"mat-switch__track\"></span>")
+            html.Append("<label class=\"mat-switch\">").Append(Ui.Html(checkbox)).Append("<span class=\"mat-switch__track\"></span>")
                 .Append(string.IsNullOrEmpty(Help) ? $"<span>{Enc(labelText)}</span>" : $"<span class=\"mat-check__text\"><strong>{Enc(labelText)}</strong><small class=\"mat-muted\">{Enc(Help)}</small></span>")
                 .Append("</label>");
         }
         else
         {
-            html.Append("<label class=\"mat-check\">").Append(Render(checkbox)).Append(text).Append("</label>");
+            html.Append("<label class=\"mat-check\">").Append(Ui.Html(checkbox)).Append(text).Append("</label>");
         }
 
-        html.Append(Render(_generator.GenerateHiddenForCheckbox(ViewContext, For.ModelExplorer, For.Name)));
+        html.Append(Ui.Html(_generator.GenerateHiddenForCheckbox(ViewContext, For.ModelExplorer, For.Name)));
     }
 
     private async Task<string> SelectAsync(TagHelperOutput output, string id, bool required, string? error)
@@ -344,14 +348,7 @@ public sealed class FieldTagHelper : TagHelper
             control.Attributes["aria-describedby"] = $"{id}-error";
         }
 
-        return Render(control);
-    }
-
-    private static string Render(IHtmlContent content)
-    {
-        using var writer = new StringWriter();
-        content.WriteTo(writer, HtmlEncoder.Default);
-        return writer.ToString();
+        return Ui.Html(control);
     }
 
     private static void Set(TagBuilder control, string name, string? value)

@@ -3,6 +3,7 @@ using System.Collections;
 using System.Globalization;
 using System.Net;
 using System.Text;
+using Microsoft.AspNetCore.Html;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.AspNetCore.Razor.TagHelpers;
@@ -82,6 +83,10 @@ public sealed class PickerTagHelper : TagHelper
     /// <summary>Suffix appended to the id so repeated pickers keep unique ids.</summary>
     [HtmlAttributeName("id-suffix")]
     public string? IdSuffix { get; set; }
+
+    /// <summary>Why the field has its value (<c>_FieldReason</c>); it stands under the control.</summary>
+    [HtmlAttributeName("reason")]
+    public IHtmlContent? Reason { get; set; }
 
     /// <summary>The picker has no search field (a list of three).</summary>
     [HtmlAttributeName("no-search")]
@@ -165,6 +170,7 @@ public sealed class PickerTagHelper : TagHelper
             html.Append($"<span class=\"mat-hint\" id=\"{Enc(id)}-hint\">{Enc(Help)}</span>");
         }
 
+        html.Append(Ui.Html(Reason));
         html.Append($"<span class=\"mat-error\" id=\"{Enc(id)}-error\" aria-live=\"polite\">{Enc(error)}</span>");
         output.Content.SetHtmlContent(html.ToString());
     }

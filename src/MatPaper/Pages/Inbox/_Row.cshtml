@@ -1,5 +1,6 @@
 @using MatPaper.Data
 @using MatPaper.Pages.Inbox
+@using MatPaper.Services.Recognition
 @model MatPaper.Pages.Inbox.IndexModel.RowContext
 @{
     var m = Model.Page;
@@ -9,9 +10,20 @@
     var deferred = row.OcrState == OcrState.Deferred;
     var found = !row.IsStaged;
     var ignored = m.ShowingIgnored;
+    var failed = row.OcrState == OcrState.Failed;
     var selectedLocation = row.StorageLocationId ?? m.DefaultLocationId;
-    var back = ignored ? "%2FInbox%3FState%3Dignored" : "%2FInbox";
-    var itemClass = "mat-card mp-inbox-item" + (processing ? " is-processing" : string.Empty) + (found ? " mp-inbox-item--found" : string.Empty);
+    var itemClass = "mat-card mp-inbox-item" + (processing ? " is-processing" : string.Empty);
+
+    // Why the fields have their values: a sentence under the two that say whose document it is, a mark on the label of the others.
+    var tagsWhy = Model.Reasons.OfTags("TagIds", L["Tags"].Value, row.TagIds, id => m.TagItems.FirstOrDefault(t => t.Value == id.ToString())?.Text);
+    var projectWhy = Model.Reasons.Of(RecognitionField.Project, "ProjectId", L["Project"].Value, row.ProjectId);
+    var locationWhy = Model.Reasons.Of(RecognitionField.Location, "storageLocationId", L["File to"].Value, row.StorageLocationId);
+
+    // On a phone project, tags and filing sit behind a button: it names what is set there.
+    var inMore = new List<string>();
+    if (tagsWhy.Unsure || projectWhy.Unsure || locationWhy.Unsure) { inMore.Add(L["Please check"].Value); }
+    if (row.ProjectId is not null) { inMore.Add(L["Project"].Value); }
+    if (row.TagIds.Count > 0) { inMore.Add(L[row.TagIds.Count == 1 ? "{0} tag" : "{0} tags", row.TagIds.Count].Value); }
 }
 
 @* An ignored row is read-only: the only thing to do with it is put it back into the
@@ -26,6 +38,10 @@
                   asp-route-Search="@m.Search" asp-route-Origin="@m.Origin" asp-route-LocationId="@m.LocationId"
                   asp-route-Folder="@m.Folder" asp-route-AllOwners="@m.AllOwners" asp-route-Sort="@m.Sort" asp-route-PageNumber="@m.PageNumber">
                 <input type="hidden" name="id" value="@row.Id" />
+                @if (m.HasRecipients)
+                {
+                    <input type="hidden" name="hasRecipient" value="true" />
+                }
 
                 <div class="mp-inbox-item__head">
                     <label class="mp-inbox-item__pick">
@@ -43,29 +59,41 @@
                 <partial name="_RowPath" model="Model" />
 
                 @* Every field sits in a cell of one grid, labels on one line, controls of one height. *@
-                <div class="mp-inbox-grid">
+                <div class="mp-inbox-grid @(m.HasRecipients ? "mp-inbox-grid--recipient" : null)">
+                    @if (m.HasRecipients)
+                    {
+                        <mp-picker asp-for="RecipientId" label='@L["Recipient"]' asp-items="m.RecipientOptions" create="false"
+                                   value="@(row.RecipientId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]' class="mp-inbox-field--main"
+                                   reason='await Html.PartialAsync("_FieldReason", Model.Reasons.Of(RecognitionField.Recipient, "RecipientId", L["Recipient"].Value, row.RecipientId, compact: false))' />
+                    }
                     <mp-picker asp-for="CorrespondentId" label='@L["Correspondent"]' asp-items="m.CorrespondentOptions"
                                value="@(row.CorrespondentId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]'
-                               suggest-doc="@(!processing && !deferred ? row.Id : (long?)null)" class="mp-inbox-field--corr" />
+                               suggest-doc="@(!processing && !deferred ? row.Id : (long?)null)" class="mp-inbox-field--main"
+                               reason='await Html.PartialAsync("_FieldReason", Model.Reasons.Of(RecognitionField.Correspondent, "CorrespondentId", L["Correspondent"].Value, row.CorrespondentId, compact: false))' />
                     <mp-picker asp-for="DocumentTypeId" label='@L["Type"]' asp-items="m.DocumentTypeOptions"
-                               value="@(row.DocumentTypeId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]' />
-                    <mp-date name="documentDate" id="@($"documentDate_{suffix}")" value="row.DocumentDate" label='@L["Date"]' />
+                               value="@(row.DocumentTypeId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]'
+                               reason='await Html.PartialAsync("_FieldReason", Model.Reasons.Of(RecognitionField.Type, "DocumentTypeId", L["Type"].Value, row.DocumentTypeId))' />
+                    <mp-date name="documentDate" id="@($"documentDate_{suffix}")" value="row.DocumentDate" label='@L["Date"]'
+                             reason='await Html.PartialAsync("_FieldReason", Model.Reasons.Of(RecognitionField.Date, "documentDate", L["Date"].Value, row.DocumentDate))' />
 
-                    @if (m.Reasons.TryGetValue(row.Id, out var why))
+                    @if (m.HasRecipients)
                     {
-                        <partial name="_RowReason" model="why" />
+                        <partial name="_PresetState" model="Model.Presets" />
                     }
 
                     <button type="button" class="mat-btn mat-btn--ghost mat-btn--sm mp-inbox-more-toggle" data-inbox-more aria-expanded="false">
                         <span>@L["More fields"]</span>
+                        <small data-inbox-more-set data-t-check='@L["Please check"]' data-t-project='@L["Project"]' data-t-tag='@L["{0} tag"]' data-t-tags='@L["{0} tags"]'>@string.Join(" · ", inMore)</small>
                         <mp-icon name="chevron-down" />
                     </button>
 
                     <div class="mp-inbox-more">
                         <mp-picker asp-for="ProjectId" label='@L["Project"]' asp-items="m.ProjectOptions"
-                                   value="@(row.ProjectId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]' />
+                                   value="@(row.ProjectId?.ToString())" id-suffix="@suffix" placeholder='@L["— None —"]'
+                                   reason='await Html.PartialAsync("_FieldReason", projectWhy)' />
                         <mp-picker asp-for="TagIds" label='@L["Tags"]' asp-items="m.TagItems" multiple="true"
-                                   value="@string.Join(",", row.TagIds)" id-suffix="@suffix" placeholder='@L["Add tags…"]' class="mp-inbox-field--wide" />
+                                   value="@string.Join(",", row.TagIds)" id-suffix="@suffix" placeholder='@L["Add tags…"]' class="mp-inbox-field--tags"
+                                   reason='await Html.PartialAsync("_FieldReason", tagsWhy)' />
 
                         @if (found)
                         {
@@ -88,6 +116,7 @@
                                         <option value="@loc.Id" selected="@(loc.Id == selectedLocation)">@loc.Name</option>
                                     }
                                 </select>
+                                <partial name="_FieldReason" model="locationWhy" />
                                 <span class="mat-error" aria-live="polite"></span>
                             </div>
                         }
@@ -102,12 +131,12 @@
 
                     <mp-button variant="secondary" icon="eye" class="mp-inbox-view-btn" href="@($"/Documents/{row.Token}/view")" target="_blank" rel="noopener"
                                data-viewer-token="@row.Token" data-viewer-title="@row.Title"
-                               data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="@($"/Documents/Edit?id={row.Id}&returnUrl={back}")" data-doc-preview-share="true">@L["View"]</mp-button>
-                    <mp-button variant="secondary" icon="edit" href="@($"/Documents/Edit?id={row.Id}&returnUrl=%2FInbox")">@L["Open"]</mp-button>
+                               data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="@Model.EditUrl" data-doc-preview-share="true">@L["View"]</mp-button>
+                    <mp-button variant="secondary" icon="edit" href="@Model.EditUrl">@L["Open"]</mp-button>
 
-                    @if (deferred)
+                    @if (deferred || failed)
                     {
-                        <button class="mat-btn mat-btn--secondary" type="submit" form="inbox-analyze-@row.Id">@Ui.Icon("sparkles")<span>@L["Analyze now"]</span></button>
+                        <button class="mat-btn mat-btn--secondary" type="submit" form="inbox-analyze-@row.Id">@Ui.Icon(failed ? "refresh" : "sparkles")<span>@(failed ? L["Read text again"] : L["Analyze now"])</span></button>
                     }
 
                     <span class="mp-inbox-item__tools">
@@ -140,8 +169,8 @@
                 <button class="mat-btn mat-btn--secondary" type="submit" form="inbox-restore-@row.Id">@Ui.Icon("restore")<span>@L["Back to the inbox"]</span></button>
                 <mp-button variant="secondary" icon="eye" class="mp-inbox-view-btn" href="@($"/Documents/{row.Token}/view")" target="_blank" rel="noopener"
                            data-viewer-token="@row.Token" data-viewer-title="@row.Title"
-                           data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="@($"/Documents/Edit?id={row.Id}&returnUrl={back}")" data-doc-preview-share="true">@L["View"]</mp-button>
-                <mp-button variant="secondary" icon="edit" href="@($"/Documents/Edit?id={row.Id}&returnUrl=%2FInbox%3FState%3Dignored")">@L["Open"]</mp-button>
+                           data-doc-preview="@row.Token" data-doc-preview-title="@row.Title" data-doc-preview-edit="@Model.EditUrl" data-doc-preview-share="true">@L["View"]</mp-button>
+                <mp-button variant="secondary" icon="edit" href="@Model.EditUrl">@L["Open"]</mp-button>
                 @if (deferred)
                 {
                     <button class="mat-btn mat-btn--secondary" type="submit" form="inbox-analyze-@row.Id">@Ui.Icon("sparkles")<span>@L["Analyze now"]</span></button>

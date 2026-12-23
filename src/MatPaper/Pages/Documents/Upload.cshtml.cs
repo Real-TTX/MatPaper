@@ -6,13 +6,14 @@ using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Documents;
 
 /// <summary>
 /// "Add document": files (drag and drop) and camera scans on one page. Step 1 chooses what to add,
-/// step 2 fills in what is already known (correspondent, type, project, tags, title). Everything lands
+/// step 2 fills in what is already known (recipient, correspondent, type, project, tags, title). Everything lands
 /// in the review inbox (local staging area); the storage location is chosen when it is confirmed there.
 /// </summary>
 public class UploadModel : PageModel
@@ -44,11 +45,14 @@ public class UploadModel : PageModel
     public List<IFormFile> Files { get; set; } = new();
 
     // Fields of step 2 (the page only reads them; the pickers bind to these names).
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
     public long[] TagIds { get; set; } = Array.Empty<long>();
 
+    /// <summary>Empty while there are no recipients: the page then says nothing about them.</summary>
+    public List<SelectListItem> RecipientOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> ProjectOptions { get; private set; } = new();
@@ -67,10 +71,15 @@ public class UploadModel : PageModel
     }
 
     /// <summary>What step 2 may set on a new document; ids are checked against what the user may use.</summary>
-    private sealed record Meta(long? CorrespondentId, long? DocumentTypeId, long? ProjectId, List<long> TagIds, string? Title);
+    private sealed record Meta(long? RecipientId, long? CorrespondentId, long? DocumentTypeId, long? ProjectId, List<long> TagIds, string? Title);
 
-    private async Task<Meta> ReadMetaAsync(long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
+    private async Task<Meta> ReadMetaAsync(
+        long? recipientId, long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
     {
+        if (recipientId is long rid && !await _db.Recipients.AnyAsync(r => r.Id == rid && r.UpdateState != UpdateState.Deleted, ct))
+        {
+            recipientId = null;
+        }
         if (correspondentId is long cid && !await _db.Correspondents.AnyAsync(c => c.Id == cid && c.UpdateState != UpdateState.Deleted, ct))
         {
             correspondentId = null;
@@ -95,7 +104,7 @@ public class UploadModel : PageModel
             ? new List<long>()
             : await _db.Tags.Where(t => wanted.Contains(t.Id) && t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct);
 
-        return new Meta(correspondentId, documentTypeId, projectId, tags, string.IsNullOrWhiteSpace(title) ? null : title.Trim());
+        return new Meta(recipientId, correspondentId, documentTypeId, projectId, tags, string.IsNullOrWhiteSpace(title) ? null : title.Trim());
     }
 
     /// <summary>
@@ -103,14 +112,14 @@ public class UploadModel : PageModel
     /// The document is owned by the current user and lands in their inbox (Pending) for review.
     /// </summary>
     public async Task<IActionResult> OnPostAjaxAsync(
-        IFormFile? file, long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
+        IFormFile? file, long? recipientId, long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
     {
         if (file is null || file.Length == 0)
         {
             return new JsonResult(new { status = "failed", message = _l["Empty file."].Value });
         }
 
-        var meta = await ReadMetaAsync(correspondentId, documentTypeId, projectId, tagIds, title, ct);
+        var meta = await ReadMetaAsync(recipientId, correspondentId, documentTypeId, projectId, tagIds, title, ct);
         await using var stream = file.OpenReadStream();
 
         // A .zip is opened: every PDF, image and XML in it becomes a document of its own.
@@ -118,7 +127,8 @@ public class UploadModel : PageModel
             stream, file.FileName,
             storageLocationId: null,
             meta.CorrespondentId, meta.DocumentTypeId, meta.ProjectId, meta.TagIds,
-            _currentUser.UserId, ct);
+            _currentUser.UserId, ct,
+            recipientId: meta.RecipientId);
 
         // A title only makes sense for a single new document.
         if (batch.Created == 1 && meta.Title is not null
@@ -203,7 +213,7 @@ public class UploadModel : PageModel
 
     /// <summary>The pages of an in-browser scan (already cropped and filtered) become one PDF.</summary>
     public async Task<IActionResult> OnPostScanAsync(
-        List<IFormFile> images, long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
+        List<IFormFile> images, long? recipientId, long? correspondentId, long? documentTypeId, long? projectId, string? tagIds, string? title, CancellationToken ct)
     {
         var pictures = new List<byte[]>();
         foreach (var image in images)
@@ -234,7 +244,7 @@ public class UploadModel : PageModel
             return new JsonResult(new { status = "failed", message = _l["The photos could not be converted into a PDF. Please try again with different images."].Value });
         }
 
-        var meta = await ReadMetaAsync(correspondentId, documentTypeId, projectId, tagIds, title, ct);
+        var meta = await ReadMetaAsync(recipientId, correspondentId, documentTypeId, projectId, tagIds, title, ct);
         var fileName = $"{Sanitize(meta.Title ?? "Scan")}-{DateTime.UtcNow:yyyyMMdd-HHmmss}.pdf";
 
         // the photos may show a sticker with an archive number, or separator sheets: the PDF is read like an upload
@@ -244,7 +254,8 @@ public class UploadModel : PageModel
             storageLocationId: null,
             meta.CorrespondentId, meta.DocumentTypeId, meta.ProjectId, meta.TagIds,
             _currentUser.UserId, ct,
-            origin: DocumentOrigin.CameraScan);
+            origin: DocumentOrigin.CameraScan,
+            recipientId: meta.RecipientId);
 
         return new JsonResult(Describe(batch, fileName));
     }
@@ -341,12 +352,17 @@ public class UploadModel : PageModel
         }
 
         document.Title = title.Length > 250 ? title[..250] : title;
+        var notes = RecognitionNotes.Of(document);
+        notes.Decided(RecognitionField.Title, changed: true, confirm: false);
+        notes.SaveTo(document);
         document.UpdateDate = DateTime.UtcNow;
         await _db.SaveChangesAsync(ct);
     }
 
     private async Task LoadOptionsAsync()
     {
+        RecipientOptions = (await RecipientChoice.AllAsync(_db, HttpContext.RequestAborted))
+            .Select(r => new SelectListItem(r.Name, r.Id.ToString())).ToList();
         CorrespondentOptions = (await _db.Correspondents.AsNoTracking()
                 .Where(c => c.UpdateState != UpdateState.Deleted).OrderBy(c => c.Name)
                 .Select(c => new { c.Id, c.Name }).ToListAsync())

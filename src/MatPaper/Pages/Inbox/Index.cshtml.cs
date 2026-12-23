@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Configuration;
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Recognition;
 using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Inbox;
@@ -19,7 +21,8 @@ namespace MatPaper.Pages.Inbox;
 /// storage location; confirming adopts it where it is, or re-files it by the template.</item>
 /// </list>
 /// Rows are inline forms; a shared bulk form below the list applies metadata and one action
-/// to the selected rows.
+/// to the selected rows. The page script (inbox.js) sends these forms in the background and takes what is done out of the
+/// list, so nothing typed into another row is lost; without it every action answers with the page again.
 /// </summary>
 public class IndexModel : PageModel
 {
@@ -30,32 +33,31 @@ public class IndexModel : PageModel
 
     private readonly AppDbContext _db;
     private readonly CurrentUser _currentUser;
-    private readonly DocumentFilingService _filing;
-    private readonly DocumentProcessingQueue _queue;
     private readonly AppConfig _config;
     private readonly DocumentActions _actions;
+    private readonly DocumentEdits _edits;
+    private readonly FieldReasons _reasons;
+    private readonly InboxService _inbox;
     private readonly IStringLocalizer<SharedResource> _l;
-    private readonly LearnedSuggestions _learned;
-    private LearnedIndex? _learnedIndex;
 
     public IndexModel(
         AppDbContext db,
         CurrentUser currentUser,
-        DocumentFilingService filing,
-        DocumentProcessingQueue queue,
         AppConfig config,
         DocumentActions actions,
-        IStringLocalizer<SharedResource> l,
-        LearnedSuggestions learned)
+        DocumentEdits edits,
+        FieldReasons reasons,
+        InboxService inbox,
+        IStringLocalizer<SharedResource> l)
     {
         _db = db;
         _currentUser = currentUser;
-        _filing = filing;
-        _queue = queue;
         _config = config;
         _actions = actions;
+        _edits = edits;
+        _reasons = reasons;
+        _inbox = inbox;
         _l = l;
-        _learned = learned;
     }
 
     /// <summary>The archive number feature is switched on (System, Archive numbers).</summary>
@@ -96,12 +98,15 @@ public class IndexModel : PageModel
 
     public int TotalCount { get; private set; }
     public int TotalPages { get; private set; } = 1;
-    public int ProcessingCount { get; private set; }
-    public int FoundCount { get; private set; }
     public bool IsAdmin => _currentUser.IsAdmin;
     public bool ShowingIgnored => string.Equals(State, "ignored", StringComparison.OrdinalIgnoreCase);
 
     public IReadOnlyList<InboxRow> Rows { get; private set; } = Array.Empty<InboxRow>();
+
+    /// <summary>For whom documents can be. Without any the page offers nothing about recipients.</summary>
+    public IReadOnlyList<RecipientChoice> Recipients { get; private set; } = Array.Empty<RecipientChoice>();
+    public bool HasRecipients => Recipients.Count > 0;
+    public List<SelectListItem> RecipientOptions { get; private set; } = new();
 
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
@@ -111,14 +116,11 @@ public class IndexModel : PageModel
     public long? DefaultLocationId { get; private set; }
     public bool HasStorage => StorageLocations.Count > 0;
 
-    // Expression-only members backing the per-row pickers: the picker derives its field
-    // name from these, the actual value comes from the row (value="…" attribute).
-    public long? DocumentTypeId { get; set; }
-    public long? CorrespondentId { get; set; }
-    public long? ProjectId { get; set; }
-    public long[] TagIds { get; set; } = Array.Empty<long>();
+    /// <summary>Upper bound of one action over a selection, for the button that selects everything.</summary>
+    public int MostAtOnce => BatchLimit;
 
-    // …and the same for the bulk form below the list.
+    // Expression-only members backing the pickers of the bulk form: a picker derives its field name from the property.
+    public long? BulkRecipientId { get; set; }
     public long? BulkDocumentTypeId { get; set; }
     public long? BulkCorrespondentId { get; set; }
     public long? BulkProjectId { get; set; }
@@ -131,9 +133,11 @@ public class IndexModel : PageModel
         string? ThumbnailPath,
         long? DocumentTypeId,
         long? CorrespondentId,
+        long? RecipientId,
         long? ProjectId,
         DateTime? DocumentDate,
         IReadOnlyList<long> TagIds,
+        string? Recognition,
         OcrState OcrState,
         DateTime AddedDate,
         long? StorageLocationId,
@@ -153,33 +157,64 @@ public class IndexModel : PageModel
 
     public record LocationOption(long Id, string Name, bool IsDefault);
 
-    /// <summary>
-    /// Why a row has the correspondent it has, when the learning of the inbox gives it: the confirmed documents like it of that
-    /// correspondent (how many, the most alike with its likeness) and the identifiers of that correspondent the document carries.
-    /// </summary>
-    /// <param name="KeyKinds">Kinds of the shared identifiers: <c>iban</c>, <c>vat</c>, <c>tax</c>, <c>web</c>, <c>ref</c>.</param>
-    /// <param name="TypeToo">The type of the row is the one of that most alike document (a near twin).</param>
-    public record LearnedReason(
-        string CorrespondentName,
-        int Supporting,
-        long SimilarDocumentId,
-        string SimilarTitle,
-        int Percent,
-        IReadOnlyList<string> KeyKinds,
-        bool TypeToo);
+    private IReadOnlyDictionary<long, DocumentReasons> _reasonsById = new Dictionary<long, DocumentReasons>();
 
-    /// <summary>The reasons of the learning per row (by document id); a row whose correspondent the learning would not give has none.</summary>
-    public IReadOnlyDictionary<long, LearnedReason> Reasons { get; private set; } = new Dictionary<long, LearnedReason>();
+    /// <summary>Why the fields of a row have the values they have.</summary>
+    public DocumentReasons ReasonsOf(long id) => _reasonsById.GetValueOrDefault(id) ?? DocumentReasons.None;
 
     /// <summary>What the shared row partial needs: the row plus the page it lives on.</summary>
     public record RowContext(IndexModel Page, InboxRow Row)
     {
         // Expression-only members so the row pickers post plain field names
         // (CorrespondentId, …) that the Confirm handler binds directly.
+        public long? RecipientId => Row.RecipientId;
         public long? CorrespondentId => Row.CorrespondentId;
         public long? DocumentTypeId => Row.DocumentTypeId;
         public long? ProjectId => Row.ProjectId;
         public long[] TagIds => Row.TagIds.ToArray();
+
+        public DocumentReasons Reasons => Page.ReasonsOf(Row.Id);
+
+        /// <summary>The page of the document; its "Back" leads to this list with its filter.</summary>
+        public string EditUrl => $"/Documents/Edit?id={Row.Id}&returnUrl={Uri.EscapeDataString(Page.ListUrl)}";
+
+        /// <summary>What the presets of the recipient put into this row, for the script that swaps them.</summary>
+        public PresetState Presets => new PresetState("RecipientId", "TagIds", "ProjectId", "storageLocationId")
+            .With(RecognitionNotes.Parse(Row.Recognition), Row.TagIds, Row.ProjectId, Row.StorageLocationId, Row.IsStaged, Page.DefaultLocationId);
+    }
+
+    /// <summary>The fields of a row as a person left them: posted by the form of the row, or with a selection for a row that was changed before.</summary>
+    public sealed class RowValues
+    {
+        public long Id { get; set; }
+        public string? Title { get; set; }
+
+        /// <summary>The row has the field (there are recipients).</summary>
+        public bool HasRecipient { get; set; }
+        public long? RecipientId { get; set; }
+        public long? CorrespondentId { get; set; }
+        public long? DocumentTypeId { get; set; }
+        public DateTime? DocumentDate { get; set; }
+        public long? ProjectId { get; set; }
+        public long[]? TagIds { get; set; }
+        public long? StorageLocationId { get; set; }
+
+        /// <summary><c>refile</c>: a found file goes where the template of its location puts it.</summary>
+        public string? Mode { get; set; }
+
+        public bool Refile => string.Equals(Mode, "refile", StringComparison.OrdinalIgnoreCase);
+
+        public DocumentValues ToValues() => new()
+        {
+            Title = Title,
+            RecipientId = HasRecipient ? RecipientId : default(Posted<long?>),
+            CorrespondentId = CorrespondentId,
+            DocumentTypeId = DocumentTypeId,
+            DocumentDate = DocumentDate,
+            ProjectId = ProjectId,
+            TagIds = TagIds ?? [],
+            StorageLocationId = StorageLocationId is null ? default(Posted<long?>) : StorageLocationId,
+        };
     }
 
     public async Task OnGetAsync(CancellationToken ct)
@@ -203,73 +238,46 @@ public class IndexModel : PageModel
         return new JsonResult(rows.Select(r => new { id = r.Id, state = r.OcrState.ToString().ToLowerInvariant() }));
     }
 
+    /// <summary>The card of one document as it is now, for the page script: its text recognition is done, or an action changed it. 404: it is not in the list any more.</summary>
+    public async Task<IActionResult> OnGetRowAsync(long id, CancellationToken ct)
+    {
+        await LoadRowsAsync(InList().Where(d => d.Id == id), ct);
+        return Rows.Count == 0
+            ? NotFound()
+            : new PartialViewResult { ViewName = "_Row", ViewData = new ViewDataDictionary<RowContext>(ViewData, new RowContext(this, Rows[0])) };
+    }
+
     // ----- Single row -------------------------------------------------------
 
-    public async Task<IActionResult> OnPostConfirmAsync(
-        long id,
-        string? title,
-        long? documentTypeId,
-        long? correspondentId,
-        long? projectId,
-        DateTime? documentDate,
-        long[]? tagIds,
-        long? storageLocationId,
-        string? mode,
-        CancellationToken ct)
+    public async Task<IActionResult> OnPostConfirmAsync(RowValues values, CancellationToken ct)
     {
-        var document = await LoadEditableAsync(id, ct);
+        var document = await LoadEditableAsync(values.Id, ct);
         if (document is null)
         {
-            return RedirectBack();
+            return await RefusedAsync(ct);
         }
 
         // Only a waiting document can be taken over. Anything else (already archived,
         // ignored) must not be re-filed and must not have its metadata overwritten.
         if (document.ReviewState != ReviewState.Pending)
         {
-            return RedirectBack();
+            return await AnswerAsync(_l["\"{0}\" is not in the inbox any more.", document.Title].Value, NoticeKind.Info, ct, gone: [document.Id]);
         }
 
         if (document.OcrState == OcrState.Pending)
         {
-            this.Notify(_l["\"{0}\" is still being processed — try again in a moment.", document.Title].Value, NoticeKind.Warn);
-            return RedirectBack();
+            return await AnswerAsync(_l["\"{0}\" is still being processed — try again in a moment.", document.Title].Value, NoticeKind.Warn, ct);
         }
-
-        var uid = _currentUser.UserId;
-        var now = DateTime.UtcNow;
-
-        var cleanTitle = title?.Trim();
-        if (!string.IsNullOrWhiteSpace(cleanTitle))
-        {
-            document.Title = cleanTitle;
-        }
-
-        document.DocumentTypeId = await ValidTypeAsync(documentTypeId, ct);
-        document.CorrespondentId = await ValidCorrespondentAsync(correspondentId, ct);
-        document.ProjectId = await ValidProjectAsync(projectId, ct);
-
-        document.DocumentDate = documentDate.HasValue
-            ? DateTime.SpecifyKind(documentDate.Value, DateTimeKind.Utc)
-            : null;
-
-        _filing.SyncTags(document, await ValidTagsAsync(tagIds, ct), now, uid);
-
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = now;
-        document.UpdateUserId = uid;
 
         // Persist the corrections first so nothing is lost if filing fails (e.g. NAS offline).
+        await TakeOverAsync(document, [values.ToValues()], ct);
         await _db.SaveChangesAsync(ct);
 
         // files it, and starts the text recognition of a found file nobody has read yet
-        var result = await _actions.ConfirmAsync(document, storageLocationId, string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase), ct);
-        if (!result.Success)
-        {
-            this.Notify(result.Error, NoticeKind.Danger);
-        }
-
-        return RedirectBack();
+        var result = await _actions.ConfirmAsync(document, values.StorageLocationId, values.Refile, ct);
+        return result.Success
+            ? await AnswerAsync(_l["\"{0}\" taken into the archive", document.Title].Value, NoticeKind.Ok, ct, gone: [document.Id])
+            : await AnswerAsync(result.Error, NoticeKind.Danger, ct);
     }
 
     /// <summary>Wave a document away. The file is never touched; the row blocks re-discovery.</summary>
@@ -278,37 +286,38 @@ public class IndexModel : PageModel
         var document = await LoadEditableAsync(id, ct);
         if (document is null)
         {
-            return RedirectBack();
+            return await RefusedAsync(ct);
         }
 
-        if (await _actions.IgnoreAsync(document, ct) == IgnoreOutcome.Staged)
-        {
-            this.Notify(_l["A document that is still in the staging area cannot be ignored — take it over or delete it."].Value, NoticeKind.Warn);
-        }
-
-        return RedirectBack();
+        return await _actions.IgnoreAsync(document, ct) == IgnoreOutcome.Staged
+            ? await AnswerAsync(_l["A document that is still in the staging area cannot be ignored — take it over or delete it."].Value, NoticeKind.Warn, ct)
+            : await AnswerAsync(_l["\"{0}\" ignored", document.Title].Value, NoticeKind.Ok, ct, gone: [id]);
     }
 
     public async Task<IActionResult> OnPostRestoreAsync(long id, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is not null)
+        if (document is null)
         {
-            await _actions.UnignoreAsync(document, ct);
+            return await RefusedAsync(ct);
         }
 
-        return RedirectBack();
+        await _actions.UnignoreAsync(document, ct);
+        return await AnswerAsync(_l["\"{0}\" is back in the inbox", document.Title].Value, NoticeKind.Ok, ct, gone: [id]);
     }
 
+    /// <summary>Reads a document nobody has read yet, or one whose text recognition failed.</summary>
     public async Task<IActionResult> OnPostAnalyzeAsync(long id, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is not null && await _actions.StartRecognitionAsync(document, ct))
+        if (document is null)
         {
-            this.Notify(_l["Text recognition started for {0} document(s).", 1].Value);
+            return await RefusedAsync(ct);
         }
 
-        return RedirectBack();
+        return document.OcrState is OcrState.Deferred or OcrState.Failed && await _actions.ReadAgainAsync(document, ct)
+            ? await AnswerAsync(_l["Text recognition started for {0} document(s).", 1].Value, NoticeKind.Ok, ct, changed: [id])
+            : await AnswerAsync(null, NoticeKind.Ok, ct, changed: [id]);
     }
 
     /// <summary>Delete and put the content on the blocklist: it is skipped when it turns up again.</summary>
@@ -319,26 +328,20 @@ public class IndexModel : PageModel
     private async Task<IActionResult> DeleteAsync(long id, bool block, CancellationToken ct)
     {
         var document = await LoadEditableAsync(id, ct);
-        if (document is null)
-        {
-            return RedirectBack();
-        }
 
         // Deleting is not shared work: it stays with the owner even in the common area.
-        if (!DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, IsAdmin))
+        if (document is null || !DocumentAccess.IsOwnerOrAdmin(document, _currentUser.UserId, IsAdmin))
         {
-            this.Notify(_l["You are not allowed to change this document."].Value, NoticeKind.Warn);
-            return RedirectBack();
+            return await RefusedAsync(ct);
         }
 
         // A staged document never reached a storage location: its file goes too, so the staging area only ever holds what is still waiting for review.
         await _actions.DeleteAsync(document, block, ct);
-        if (block)
-        {
-            this.Notify(_l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value);
-        }
-
-        return RedirectBack();
+        return await AnswerAsync(
+            block
+                ? _l["Deleted and blocked: it is skipped when it turns up again (see the blocklist)."].Value
+                : _l["\"{0}\" deleted", document.Title].Value,
+            NoticeKind.Ok, ct, gone: [id]);
     }
 
     // ----- Many rows --------------------------------------------------------
@@ -346,10 +349,13 @@ public class IndexModel : PageModel
     /// <summary>
     /// One handler for the bulk form so typed-in metadata can never be lost by pressing a
     /// different button. Metadata is additive: a field left empty changes nothing.
+    /// <paramref name="edits"/> are the ticked rows that were changed in the list before: they are taken over with the selection.
     /// </summary>
     public async Task<IActionResult> OnPostBulkAsync(
         long[]? selectedIds,
+        List<RowValues>? edits,
         string action,
+        long? bulkRecipientId,
         long? bulkCorrespondentId,
         long? bulkDocumentTypeId,
         long? bulkProjectId,
@@ -358,139 +364,82 @@ public class IndexModel : PageModel
         bool allMatching,
         CancellationToken ct)
     {
-        var uid = _currentUser.UserId;
-        List<Document> documents;
+        var ids = (selectedIds ?? []).Distinct().ToList();
+        if (ids.Count > BatchLimit)
+        {
+            return await AnswerAsync(_l["Select at most {0} documents at once.", BatchLimit].Value, NoticeKind.Warn, ct);
+        }
+
         if (allMatching)
         {
-            // "Select all N": everything the list shows on every page, one batch at a time.
-            // Without a filter a large backlog would be a single endless request.
-            var query = FilteredQuery(tracked: true);
-            var total = await query.CountAsync(ct);
-            if (total > BatchLimit && !HasFilter)
-            {
-                this.Notify(_l["Narrow the list with a filter before taking everything over."].Value, NoticeKind.Warn);
-                return RedirectBack();
-            }
-
-            documents = await query
-                .Include(d => d.DocumentTags)
-                .OrderBy(d => d.CreateDate)
-                .Take(BatchLimit)
-                .ToListAsync(ct);
+            // "Select all": the ticked rows, then the rest of the list in the order it shows, as many as one request takes. The answer says what still waits.
+            ids.AddRange(await Ordered(FilteredQuery().Where(d => !ids.Contains(d.Id))).Select(d => d.Id).Take(BatchLimit - ids.Count).ToListAsync(ct));
         }
-        else
+
+        if (ids.Count == 0)
         {
-            var ids = (selectedIds ?? Array.Empty<long>()).Distinct().ToList();
-            if (ids.Count == 0)
-            {
-                this.Notify(_l["Nothing was selected."].Value, NoticeKind.Warn);
-                return RedirectBack();
-            }
-
-            if (ids.Count > BatchLimit)
-            {
-                this.Notify(_l["Select at most {0} documents at once.", BatchLimit].Value, NoticeKind.Warn);
-                return RedirectBack();
-            }
-
-            documents = await _db.Documents
-                .Include(d => d.DocumentTags)
-                .AccessibleTo(_currentUser)
-                .Where(d => ids.Contains(d.Id) && d.UpdateState != UpdateState.Deleted)
-                .ToListAsync(ct);
+            return await AnswerAsync(_l["Nothing was selected."].Value, NoticeKind.Warn, ct);
         }
 
-        var editable = new List<Document>(documents.Count);
-        foreach (var candidate in documents)
+        var documents = new List<Document>(ids.Count);
+        foreach (var candidate in await _db.Documents
+                     .Include(d => d.DocumentTags)
+                     .AccessibleTo(_currentUser)
+                     .Where(d => ids.Contains(d.Id) && d.UpdateState != UpdateState.Deleted)
+                     .ToListAsync(ct))
         {
-            if (await DocumentAccess.CanEditAsync(_db, candidate, uid, IsAdmin, ct))
+            if (await DocumentAccess.CanEditAsync(_db, candidate, _currentUser.UserId, IsAdmin, ct))
             {
-                editable.Add(candidate);
+                documents.Add(candidate);
             }
         }
 
-        documents = editable;
         if (documents.Count == 0)
         {
-            this.Notify(_l["You are not allowed to change this document."].Value, NoticeKind.Warn);
-            return RedirectBack();
+            return await RefusedAsync(ct);
         }
 
-        switch (action)
+        // Whatever the button does, the values come first: those typed into the rows, then the ones set for the whole selection.
+        static Posted<long?> Set(long? id) => id is null ? default(Posted<long?>) : id;
+        var forAll = new DocumentValues
         {
-            case "ignore":
-                return await BulkIgnoreAsync(documents, ct);
-            case "analyze":
-                return await BulkAnalyzeAsync(documents, ct);
-            default:
-                return await BulkConfirmAsync(documents, bulkCorrespondentId, bulkDocumentTypeId, bulkProjectId, bulkTagIds, mode, ct);
+            RecipientId = Set(bulkRecipientId),
+            CorrespondentId = Set(bulkCorrespondentId),
+            DocumentTypeId = Set(bulkDocumentTypeId),
+            ProjectId = Set(bulkProjectId),
+            MoreTagIds = bulkTagIds ?? [],
+        };
+        var rows = (edits ?? []).GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.Last());
+        foreach (var document in documents.Where(IsOpen))
+        {
+            await TakeOverAsync(document, rows.TryGetValue(document.Id, out var row) ? [row.ToValues(), forAll] : [forAll], ct);
         }
+
+        await _db.SaveChangesAsync(ct);
+
+        return action switch
+        {
+            "ignore" => await BulkIgnoreAsync(documents, ct),
+            "analyze" => await BulkAnalyzeAsync(documents, ct),
+            _ => await BulkConfirmAsync(documents, rows, string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase), allMatching, ct),
+        };
     }
 
+    /// <summary>A waiting document that is not being processed right now: the processing would write over what is changed meanwhile.</summary>
+    private static bool IsOpen(Document document) => document.ReviewState == ReviewState.Pending && document.OcrState != OcrState.Pending;
+
     private async Task<IActionResult> BulkConfirmAsync(
-        List<Document> documents,
-        long? correspondentId,
-        long? documentTypeId,
-        long? projectId,
-        long[]? tagIds,
-        string? mode,
-        CancellationToken ct)
+        List<Document> documents, IReadOnlyDictionary<long, RowValues> rows, bool refile, bool allMatching, CancellationToken ct)
     {
-        var uid = _currentUser.UserId;
-        var now = DateTime.UtcNow;
-
-        var validType = await ValidTypeAsync(documentTypeId, ct);
-        var validCorrespondent = await ValidCorrespondentAsync(correspondentId, ct);
-        var validProject = await ValidProjectAsync(projectId, ct);
-        var validTags = await ValidTagsAsync(tagIds, ct);
-
-        int filed = 0, skipped = 0, deferred = 0;
+        var filed = new List<long>();
         string? firstError = null;
-
-        foreach (var document in documents)
+        foreach (var document in documents.Where(IsOpen))
         {
-            if (document.ReviewState != ReviewState.Pending || document.OcrState == OcrState.Pending)
-            {
-                skipped++;
-                continue;
-            }
-
-            if (validType is not null)
-            {
-                document.DocumentTypeId = validType;
-            }
-            if (validCorrespondent is not null)
-            {
-                document.CorrespondentId = validCorrespondent;
-            }
-            if (validProject is not null)
-            {
-                document.ProjectId = validProject;
-            }
-            if (validTags.Count > 0)
-            {
-                var merged = document.DocumentTags.Select(t => t.TagId).Union(validTags).ToList();
-                _filing.SyncTags(document, merged, now, uid);
-            }
-
-            document.UpdateState = UpdateState.Updated;
-            document.UpdateDate = now;
-            document.UpdateUserId = uid;
-
-            var filingMode = document.IsStaged
-                ? FilingMode.FromStaging
-                : string.Equals(mode, "refile", StringComparison.OrdinalIgnoreCase)
-                    ? FilingMode.RefileByTemplate
-                    : FilingMode.KeepInPlace;
-
-            var result = await _filing.FileAsync(document, null, filingMode, uid, ct);
+            var row = rows.GetValueOrDefault(document.Id);
+            var result = await _actions.ConfirmAsync(document, row?.StorageLocationId, refile || row is { Refile: true }, ct);
             if (result.Success)
             {
-                filed++;
-                if (document.OcrState == OcrState.Deferred)
-                {
-                    deferred++;
-                }
+                filed.Add(document.Id);
             }
             else
             {
@@ -498,87 +447,77 @@ public class IndexModel : PageModel
             }
         }
 
-        var parts = new List<string> { _l["{0} filed", filed].Value };
-        if (skipped > 0)
+        var parts = new List<string> { _l["{0} filed", filed.Count].Value };
+        if (documents.Count(d => d.ReviewState == ReviewState.Pending && d.OcrState == OcrState.Pending) is var processing and > 0)
         {
-            parts.Add(_l["{0} still processing", skipped].Value);
+            parts.Add(_l["{0} still processing", processing].Value);
         }
 
-        var message = string.Join(", ", parts) + ".";
-        if (deferred > 0)
+        if (allMatching && await FilteredQuery().CountAsync(ct) is var waiting and > 0)
         {
-            message += " " + _l["Taken over without text recognition."].Value;
-        }
-        if (firstError is not null)
-        {
-            message += " " + firstError;
+            parts.Add(_l["{0} still in the inbox", waiting].Value);
         }
 
-        this.Notify(message, firstError is null ? NoticeKind.Ok : NoticeKind.Warn);
-        return RedirectBack();
+        var message = string.Join(", ", parts) + (firstError is null ? string.Empty : ". " + firstError);
+        return await AnswerAsync(message, firstError is null ? NoticeKind.Ok : NoticeKind.Warn, ct,
+            gone: filed, changed: documents.Select(d => d.Id).Except(filed));
     }
 
     private async Task<IActionResult> BulkIgnoreAsync(List<Document> documents, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
-        int ignored = 0, staged = 0;
-
+        var ignored = new List<long>();
         foreach (var document in documents)
         {
             // Ignoring a staged upload would strand its file in the staging area forever.
-            if (document.IsStaged || document.ReviewState != ReviewState.Pending)
+            if (await _actions.IgnoreAsync(document, ct) == IgnoreOutcome.Ignored)
             {
-                staged++;
-                continue;
+                ignored.Add(document.Id);
             }
-
-            document.ReviewState = ReviewState.Ignored;
-            document.UpdateState = UpdateState.Updated;
-            document.UpdateDate = now;
-            document.UpdateUserId = _currentUser.UserId;
-            ignored++;
         }
 
-        await _db.SaveChangesAsync(ct);
-        this.Notify(_l["{0} ignored, {1} skipped (still in the staging area).", ignored, staged].Value,
-            staged > 0 ? NoticeKind.Warn : NoticeKind.Ok);
-        return RedirectBack();
+        var skipped = documents.Count - ignored.Count;
+        return await AnswerAsync(
+            skipped == 0 ? _l["{0} ignored", ignored.Count].Value : _l["{0} ignored, {1} skipped (still in the staging area).", ignored.Count, skipped].Value,
+            skipped == 0 ? NoticeKind.Ok : NoticeKind.Warn, ct,
+            gone: ignored, changed: documents.Select(d => d.Id).Except(ignored));
     }
 
+    /// <summary>Reads what has no text yet, and recognises the fields nobody decided again in what has one.</summary>
     private async Task<IActionResult> BulkAnalyzeAsync(List<Document> documents, CancellationToken ct)
     {
-        var started = new List<long>();
-        foreach (var document in documents.Where(d => d.OcrState == OcrState.Deferred))
+        int started = 0, analyzed = 0;
+        foreach (var document in documents.Where(IsOpen))
         {
-            document.OcrState = OcrState.Pending;
-            document.UpdateDate = DateTime.UtcNow;
-            started.Add(document.Id);
+            if (document.OcrState == OcrState.Done)
+            {
+                await _actions.ReanalyzeAsync(document, overwrite: false, ct);
+                analyzed++;
+            }
+            else if (await _actions.ReadAgainAsync(document, ct))
+            {
+                started++;
+            }
         }
 
-        await _db.SaveChangesAsync(ct);
-        foreach (var id in started)
-        {
-            _queue.Enqueue(id);
-        }
-
-        this.Notify(_l["Text recognition started for {0} document(s).", started.Count].Value);
-        return RedirectBack();
+        var parts = new List<string>();
+        if (started > 0) { parts.Add(_l["Text recognition started for {0} document(s).", started].Value); }
+        if (analyzed > 0) { parts.Add(_l["{0} document(s) analyzed again.", analyzed].Value); }
+        return await AnswerAsync(
+            parts.Count > 0 ? string.Join(" ", parts) : _l["{0} still processing", documents.Count].Value,
+            NoticeKind.Ok, ct, changed: documents.Select(d => d.Id));
     }
 
     // ----- Loading ----------------------------------------------------------
 
-    private bool HasFilter =>
-        !string.IsNullOrWhiteSpace(Search) || Origin is not null || LocationId is not null
-        || !string.IsNullOrWhiteSpace(Folder);
+    /// <summary>The documents of this list before any filter: what waits, or what was ignored.</summary>
+    private IQueryable<Document> InList()
+        => ShowingIgnored
+            ? _db.Documents.AsNoTracking().IgnoredOf(_currentUser.UserId, IsAdmin, AllOwners)
+            : _db.Documents.AsNoTracking().InInboxOf(_currentUser.UserId, IsAdmin, AllOwners);
 
-    private IQueryable<Document> FilteredQuery(bool tracked)
+    private IQueryable<Document> FilteredQuery()
     {
-        var uid = _currentUser.UserId;
-        IQueryable<Document> query = tracked ? _db.Documents : _db.Documents.AsNoTracking();
-
-        query = ShowingIgnored
-            ? query.IgnoredOf(uid, IsAdmin, AllOwners)
-            : query.InInboxOf(uid, IsAdmin, AllOwners);
+        var query = InList();
 
         if (!string.IsNullOrWhiteSpace(Search))
         {
@@ -591,6 +530,7 @@ public class IndexModel : PageModel
                 EF.Functions.ILike(d.Title, pattern) ||
                 EF.Functions.ILike(d.OriginalFileName, pattern) ||
                 (d.Correspondent != null && EF.Functions.ILike(d.Correspondent.Name, pattern)) ||
+                (d.Recipient != null && EF.Functions.ILike(d.Recipient.Name, pattern)) ||
                 (number != null && d.ArchiveSerialNumber == number && (prefix == null || d.ArchiveNumberPrefix == prefix)));
         }
 
@@ -619,28 +559,27 @@ public class IndexModel : PageModel
 
     private async Task LoadAsync(CancellationToken ct)
     {
-        var uid = _currentUser.UserId;
-        var query = FilteredQuery(tracked: false);
+        var query = FilteredQuery();
 
         TotalCount = await query.CountAsync(ct);
         TotalPages = TotalCount == 0 ? 1 : (int)Math.Ceiling(TotalCount / (double)PageSize);
         PageNumber = Math.Clamp(PageNumber, 1, TotalPages);
 
-        // Deferred is not "in progress" — nothing will process it until the user asks.
-        ProcessingCount = await query.CountAsync(d => d.OcrState == OcrState.Pending, ct);
-        FoundCount = await query.CountAsync(d => d.Origin == DocumentOrigin.StorageScan, ct);
+        await LoadRowsAsync(Ordered(query).Skip((PageNumber - 1) * PageSize).Take(PageSize), ct);
+    }
 
-        var ordered = Sort switch
-        {
-            "oldest" => query.OrderBy(d => d.CreateDate),
-            "title" => query.OrderBy(d => d.Title).ThenByDescending(d => d.CreateDate),
-            "date" => query.OrderByDescending(d => d.DocumentDate).ThenByDescending(d => d.CreateDate),
-            _ => query.OrderByDescending(d => d.CreateDate)
-        };
+    private IOrderedQueryable<Document> Ordered(IQueryable<Document> query) => Sort switch
+    {
+        "oldest" => query.OrderBy(d => d.CreateDate),
+        "title" => query.OrderBy(d => d.Title).ThenByDescending(d => d.CreateDate),
+        "date" => query.OrderByDescending(d => d.DocumentDate).ThenByDescending(d => d.CreateDate),
+        _ => query.OrderByDescending(d => d.CreateDate)
+    };
 
-        Rows = await ordered
-            .Skip((PageNumber - 1) * PageSize)
-            .Take(PageSize)
+    /// <summary>The rows of <paramref name="documents"/> with all that is needed to draw them: the lists of the pickers and the reasons.</summary>
+    private async Task LoadRowsAsync(IQueryable<Document> documents, CancellationToken ct)
+    {
+        Rows = await documents
             .Select(d => new InboxRow(
                 d.Id,
                 d.Token,
@@ -648,9 +587,11 @@ public class IndexModel : PageModel
                 d.ThumbnailPath,
                 d.DocumentTypeId,
                 d.CorrespondentId,
+                d.RecipientId,
                 d.ProjectId,
                 d.DocumentDate,
                 d.DocumentTags.Select(t => t.TagId).ToList(),
+                d.Recognition,
                 d.OcrState,
                 d.CreateDate,
                 d.StorageLocationId,
@@ -669,129 +610,15 @@ public class IndexModel : PageModel
                 d.Currency))
             .ToListAsync(ct);
 
-        await TakeOverExactCorrespondentsAsync(ct);
         await LoadOptionsAsync(ct);
-        await ExplainLearnedAsync(ct);
-    }
-
-    /// <summary>
-    /// For every row with a correspondent: when the earlier documents the user took over point to that same correspondent, the reason
-    /// - so the user sees where a correspondent came from that the text does not name, and can check it against the document it
-    /// resembles. Whether the analysis, the inbox or the user set it does not matter: the reason holds either way.
-    /// </summary>
-    private async Task ExplainLearnedAsync(CancellationToken ct)
-    {
-        var rows = Rows.Where(r => r.CorrespondentId is not null && r.OcrState != OcrState.Pending && r.OcrState != OcrState.Deferred)
-            .ToDictionary(r => r.Id);
-        if (rows.Count == 0) { return; }
-
-        _learnedIndex ??= await _learned.IndexAsync(_db, ct);
-        if (_learnedIndex.Count == 0) { return; }
-
-        var ids = rows.Keys.ToList();
-        var texts = await _db.Documents.AsNoTracking()
-            .Where(d => ids.Contains(d.Id) && d.OcrText != null && d.OcrText != "")
-            .Select(d => new { d.Id, Text = d.OcrText!.Substring(0, DocumentFingerprint.TextLength), d.OwnerId, d.SellerVatId, d.SellerIban })
-            .ToListAsync(ct);
-
-        var names = CorrespondentOptions.Where(o => o.Value is not null).ToDictionary(o => o.Value!, o => o.Text);
-        var reasons = new Dictionary<long, LearnedReason>();
-        foreach (var t in texts)
-        {
-            var row = rows[t.Id];
-            var match = LearnedSuggestions.Match(_learnedIndex, t.Id, t.OwnerId, DocumentFingerprint.From(t.Text, t.SellerVatId, t.SellerIban));
-            if (match is null || match.CorrespondentId != row.CorrespondentId
-                || !names.TryGetValue(match.CorrespondentId.ToString(global::System.Globalization.CultureInfo.InvariantCulture), out var name))
-            {
-                continue;
-            }
-
-            reasons[t.Id] = new LearnedReason(
-                name,
-                match.Supporting,
-                match.SimilarDocumentId,
-                match.SimilarTitle,
-                (int)Math.Round(match.Similarity * 100),
-                match.KeyKinds ?? Array.Empty<string>(),
-                match.DocumentTypeId is long type && type == row.DocumentTypeId);
-        }
-
-        Reasons = reasons;
-    }
-
-    /// <summary>
-    /// A document without a correspondent whose text names one that already exists (the same name, legal form and
-    /// punctuation aside) gets that correspondent right away - it is not a "suggestion" anymore. This also catches
-    /// documents that were analysed before the correspondent existed. A document whose text names none gets the correspondent
-    /// of the documents it resembles that the user took over before (<see cref="LearnedSuggestions"/>), when one clearly wins.
-    /// </summary>
-    private async Task TakeOverExactCorrespondentsAsync(CancellationToken ct)
-    {
-        var missing = Rows.Where(r => r.CorrespondentId is null && r.OcrState != OcrState.Pending && r.OcrState != OcrState.Deferred)
-            .Select(r => r.Id).ToList();
-        if (missing.Count == 0) { return; }
-
-        var known = (await _db.Correspondents.AsNoTracking()
-                .Where(c => c.UpdateState != UpdateState.Deleted)
-                .Select(c => new { c.Id, c.Name })
-                .ToListAsync(ct))
-            .Select(c => (c.Id, c.Name)).ToList();
-        if (known.Count == 0) { return; }
-
-        var texts = await _db.Documents.AsNoTracking()
-            .Where(d => missing.Contains(d.Id) && d.OcrText != null && d.OcrText != "")
-            .Select(d => new { d.Id, d.OcrText, d.OwnerId, d.SellerVatId, d.SellerIban, d.DocumentTypeId })
-            .ToListAsync(ct);
-
-        var assigned = new Dictionary<long, long>();
-        var types = new Dictionary<long, long>();
-        foreach (var text in texts)
-        {
-            foreach (var name in CorrespondentSuggester.Suggest(text.OcrText, 4))
-            {
-                var hit = known.FirstOrDefault(k => CorrespondentSuggester.SameName(k.Name, name));
-                if (hit.Id != 0) { assigned[text.Id] = hit.Id; break; }
-            }
-
-            if (assigned.ContainsKey(text.Id)) { continue; }
-
-            // No name in the text: what the user gave documents like this one before (also those analysed before the learning knew them).
-            _learnedIndex ??= await _learned.IndexAsync(_db, ct);
-            var match = LearnedSuggestions.Match(_learnedIndex, text.Id, text.OwnerId, DocumentFingerprint.From(text.OcrText, text.SellerVatId, text.SellerIban));
-            if (match is not null && known.Any(k => k.Id == match.CorrespondentId))
-            {
-                assigned[text.Id] = match.CorrespondentId;
-                if (text.DocumentTypeId is null && match.DocumentTypeId is long typeId) { types[text.Id] = typeId; }
-            }
-        }
-
-        if (assigned.Count == 0) { return; }
-
-        var liveTypes = types.Count == 0 ? new HashSet<long>()
-            : (await _db.DocumentTypes.AsNoTracking().Where(t => t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct)).ToHashSet();
-        var now = DateTime.UtcNow;
-        foreach (var (documentId, correspondentId) in assigned)
-        {
-            await _db.Documents
-                .Where(d => d.Id == documentId && d.CorrespondentId == null)
-                .ExecuteUpdateAsync(u => u
-                    .SetProperty(d => d.CorrespondentId, correspondentId)
-                    .SetProperty(d => d.UpdateDate, now), ct);
-            if (types.TryGetValue(documentId, out var typeId) && liveTypes.Contains(typeId))
-            {
-                await _db.Documents
-                    .Where(d => d.Id == documentId && d.DocumentTypeId == null)
-                    .ExecuteUpdateAsync(u => u.SetProperty(d => d.DocumentTypeId, typeId), ct);
-            }
-        }
-
-        Rows = Rows.Select(r => assigned.TryGetValue(r.Id, out var id)
-            ? r with { CorrespondentId = id, DocumentTypeId = r.DocumentTypeId ?? (types.TryGetValue(r.Id, out var t) && liveTypes.Contains(t) ? t : null) }
-            : r).ToList();
+        _reasonsById = await _reasons.OfAsync(Rows.ToDictionary(r => r.Id, r => RecognitionNotes.Parse(r.Recognition)), ct);
     }
 
     private async Task LoadOptionsAsync(CancellationToken ct)
     {
+        Recipients = await RecipientChoice.AllAsync(_db, ct);
+        RecipientOptions = Recipients.Select(r => new SelectListItem(r.Name, r.Id.ToString())).ToList();
+
         DocumentTypeOptions = await _db.DocumentTypes.AsNoTracking()
             .Where(t => t.UpdateState != UpdateState.Deleted)
             .OrderBy(t => t.Name)
@@ -824,12 +651,12 @@ public class IndexModel : PageModel
             .Select(s => new LocationOption(s.Id, s.Name, s.IsDefault))
             .ToListAsync(ct);
 
-        DefaultLocationId = StorageLocations.FirstOrDefault()?.Id;
+        DefaultLocationId = await _edits.DefaultLocationIdAsync(ct);
     }
 
     // ----- Helpers ----------------------------------------------------------
 
-    /// <summary>Loads a document the current user may change, or warns and returns null.</summary>
+    /// <summary>Loads a document the current user may change, else null (<see cref="RefusedAsync"/> says so).</summary>
     private async Task<Document?> LoadEditableAsync(long id, CancellationToken ct)
     {
         var document = await _db.Documents
@@ -839,43 +666,70 @@ public class IndexModel : PageModel
         if (document is null
             || !await DocumentAccess.CanEditAsync(_db, document, _currentUser.UserId, IsAdmin, ct))
         {
-            this.Notify(_l["You are not allowed to change this document."].Value, NoticeKind.Warn);
             return null;
         }
 
         return document;
     }
 
-    private async Task<long?> ValidTypeAsync(long? id, CancellationToken ct)
-        => id is long value && await _db.DocumentTypes.AnyAsync(t => t.Id == value && t.UpdateState != UpdateState.Deleted, ct)
-            ? value : null;
-
-    private async Task<long?> ValidCorrespondentAsync(long? id, CancellationToken ct)
-        => id is long value && await _db.Correspondents.AnyAsync(c => c.Id == value && c.UpdateState != UpdateState.Deleted, ct)
-            ? value : null;
-
-    private async Task<long?> ValidProjectAsync(long? id, CancellationToken ct)
-        => id is long value && await _db.Projects.Where(p => p.UpdateState != UpdateState.Deleted).AccessibleTo(_currentUser).AnyAsync(p => p.Id == value, ct)
-            ? value : null;
-
-    private async Task<List<long>> ValidTagsAsync(long[]? tagIds, CancellationToken ct)
+    /// <summary>Writes what a person entered into the document and notes that it is theirs; the caller saves.</summary>
+    private async Task TakeOverAsync(Document document, IEnumerable<DocumentValues> entered, CancellationToken ct)
     {
-        var wanted = tagIds ?? Array.Empty<long>();
-        return wanted.Length == 0
-            ? new List<long>()
-            : await _db.Tags.Where(t => wanted.Contains(t.Id) && t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct);
+        var notes = RecognitionNotes.Of(document);
+        foreach (var values in entered)
+        {
+            await _edits.ApplyAsync(document, values, notes, ct);
+        }
+
+        notes.SaveTo(document);
+        document.UpdateState = UpdateState.Updated;
+        document.UpdateDate = DateTime.UtcNow;
+        document.UpdateUserId = _currentUser.UserId;
     }
 
-    private IActionResult RedirectBack()
-        => RedirectToPage(new
+    private Task<IActionResult> RefusedAsync(CancellationToken ct)
+        => AnswerAsync(_l["You are not allowed to change this document."].Value, NoticeKind.Warn, ct);
+
+    /// <summary>
+    /// What an action answers. The page script gets the message, the documents that left the list, those whose card has to be drawn again and the new
+    /// counts; a browser without it gets the message on the page it comes back to.
+    /// </summary>
+    private async Task<IActionResult> AnswerAsync(
+        string? text, NoticeKind kind, CancellationToken ct, IEnumerable<long>? gone = null, IEnumerable<long>? changed = null)
+    {
+        if (Request.Headers.XRequestedWith != "fetch")
         {
-            Search,
-            Origin,
-            LocationId,
-            Folder,
-            Sort = string.Equals(Sort, "added", StringComparison.OrdinalIgnoreCase) ? null : Sort,
-            State = ShowingIgnored ? "ignored" : null,
-            AllOwners = AllOwners ? true : (bool?)null,
-            PageNumber = PageNumber > 1 ? PageNumber : (int?)null
+            this.Notify(text, kind);
+            return RedirectBack();
+        }
+
+        var total = await FilteredQuery().CountAsync(ct);
+        return new JsonResult(new
+        {
+            text,
+            tone = kind switch { NoticeKind.Ok => "success", NoticeKind.Info => "info", NoticeKind.Warn => "warning", _ => "danger" },
+            gone = gone ?? [],
+            changed = changed ?? [],
+            total,
+            totalText = _l[total == 1 ? "{0} document" : "{0} documents", total.ToString("N0", global::System.Globalization.CultureInfo.CurrentCulture)].Value,
+            waiting = await _inbox.CountPendingAsync(ct),
         });
+    }
+
+    /// <summary>The address of this list as it is filtered, sorted and paged.</summary>
+    public string ListUrl => Url.Page("/Inbox/Index", ListRoute) ?? "/Inbox";
+
+    private object ListRoute => new
+    {
+        Search,
+        Origin,
+        LocationId,
+        Folder,
+        Sort = string.Equals(Sort, "added", StringComparison.OrdinalIgnoreCase) ? null : Sort,
+        State = ShowingIgnored ? "ignored" : null,
+        AllOwners = AllOwners ? true : (bool?)null,
+        PageNumber = PageNumber > 1 ? PageNumber : (int?)null
+    };
+
+    private IActionResult RedirectBack() => RedirectToPage(ListRoute);
 }

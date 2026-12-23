@@ -1,0 +1,8 @@
+@model MatPaper.Services.Recognition.PresetState
+@* What the presets of the recipient put into this form (matpaper.js takes back exactly that), and the line that says what another recipient brings. *@
+<div class="mp-why mp-why--given" data-presets role="status"
+     data-recipient-input="@Model.RecipientInput" data-tags-input="@Model.TagsInput" data-project-input="@Model.ProjectInput" data-location-input="@Model.LocationInput"
+     data-given-tags="@Model.GivenTags" data-refused-tags="@Model.RefusedTags"
+     data-given-project="@(Model.ProjectGiven ? "true" : "false")" data-kept-project="@(Model.ProjectKept ? "true" : "false")"
+     data-given-location="@(Model.LocationGiven ? "true" : "false")" data-kept-location="@(Model.LocationKept ? "true" : "false")"
+     data-default-location="@Model.DefaultLocationId"></div>

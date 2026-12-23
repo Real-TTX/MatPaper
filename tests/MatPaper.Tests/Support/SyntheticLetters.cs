@@ -11,7 +11,7 @@ namespace MatPaper.Tests.Support;
 /// scan (misread letters, words that fell out, a letterhead the recognition lost). Every name, address, IBAN and number is made up;
 /// the IBANs carry valid check digits, so they count as identifiers exactly like real ones.
 /// </summary>
-public static class SyntheticLetters
+public static partial class SyntheticLetters
 {
     public sealed record Sender(
         long Id,

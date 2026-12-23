@@ -212,7 +212,8 @@ internal sealed partial class LetterText
     [GeneratedRegex(@"\s+")]
     private static partial Regex ManySpaces();
 
-    [GeneratedRegex(@"\b[A-Z]{2} \d{5}(?:-\d{4})?\b")]
+    /// <summary>"Austin, TX 78701". DE is Delaware only from 197 to 199: "DE 50667 Köln" is not American.</summary>
+    [GeneratedRegex(@"\b(?:A[KLRZ]|C[AOT]|D[C]|DE(?= 19[7-9])|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]) \d{5}(?:-\d{4})?\b")]
     private static partial Regex AmericanTown();
 }
 

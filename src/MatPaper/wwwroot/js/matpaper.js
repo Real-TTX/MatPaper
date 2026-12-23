@@ -435,7 +435,7 @@
         }
 
         if (state.location && !state.keepLocation) {
-            var place = optionText(state.location, next.location);
+            var place = next.location ? optionText(state.location, next.location) : null; // the document page has an empty choice
             if (place !== null) {
                 if (state.location.value !== next.location) { brought.push(place); }
                 setField(state.location, next.location);

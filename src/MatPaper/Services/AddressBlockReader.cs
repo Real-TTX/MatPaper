@@ -29,7 +29,7 @@ public static partial class AddressBlockReader
 
     private sealed record Line(string Text, double Left, double Right, double Middle, double Cap);
 
-    private sealed record Candidate(string Text, int Score);
+    private sealed record Candidate(string Text, int Score, bool IsNamedRecipient);
 
     /// <param name="photo">A picture taken by hand: its margins are anybody's guess, so the place on the page proves less and is not insisted on.</param>
     public static string? Read(PageLayout page, bool photo = false)
@@ -42,10 +42,13 @@ public static partial class AddressBlockReader
 
         var width = page.Aspect <= 1 ? Portrait : Landscape;
         var lines = Lines(page.Words, width, width / page.Aspect);
-        return Best(lines, right: false, photo) ?? Best(lines, right: true, photo);
+        var (left, right) = (Best(lines, right: false, photo), Best(lines, right: true, photo));
+
+        // the seller on the left, "Bill to" on the right: the layout of many shops and online services
+        return (right is { IsNamedRecipient: true } && left is not null && right.Score > left.Score ? right : left ?? right)?.Text;
     }
 
-    private static string? Best(IReadOnlyList<Line> lines, bool right, bool photo)
+    private static Candidate? Best(IReadOnlyList<Line> lines, bool right, bool photo)
     {
         var found = lines
             .Where(l => l.Middle is >= Top and <= Bottom && (right ? l.Left is >= 95 and <= 160 : l.Left is >= 5 and <= 70))
@@ -53,7 +56,7 @@ public static partial class AddressBlockReader
             .OfType<Candidate>()
             .OrderByDescending(c => c.Score)
             .ToList();
-        return found.Count == 0 || (found.Count > 1 && found[1].Score == found[0].Score && found[1].Text != found[0].Text) ? null : found[0].Text;
+        return found.Count == 0 || (found.Count > 1 && found[1].Score == found[0].Score && found[1].Text != found[0].Text) ? null : found[0];
     }
 
     /// <summary>The block that ends with the town in <paramref name="line"/>, or null when the line is no town or the block no address of a recipient.</summary>
@@ -134,7 +137,7 @@ public static partial class AddressBlockReader
 
         var score = (heading == Heading.Recipient ? 3 : heading == Heading.Delivery ? -1 : 0) + (returnAddress ? 2 : 0) + (inField ? 2 : 0) + (streets > 0 ? 1 : 0);
         var text = string.Join('\n', block);
-        return new Candidate(text.Length > MaxLength ? text[..MaxLength] : text, score);
+        return new Candidate(text.Length > MaxLength ? text[..MaxLength] : text, score, heading == Heading.Recipient);
     }
 
     /// <summary>The neighbour of <paramref name="from"/> in the block that starts at the left edge of <paramref name="anchor"/>; an empty line in between is allowed.</summary>

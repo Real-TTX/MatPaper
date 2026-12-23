@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 
 namespace MatPaper.Services;
@@ -23,13 +24,23 @@ public sealed class DocumentProcessingQueue
             SingleWriter = false
         });
 
+    private readonly ConcurrentDictionary<long, bool> _archive = new();
+
     private long _running;
 
     /// <summary>
     /// Documents whose text is known and whose fields are recognised again (a recipient was added, a rule changed): no file is read and nothing a person
-    /// decided is touched. Worked on whenever no new document waits.
+    /// decided is touched. Worked on whenever no new document waits. <paramref name="isArchive"/>: somebody asked for the documents of the archive; without it
+    /// one that was taken over while it waited here is left alone.
     /// </summary>
-    public void EnqueueRecognition(long documentId) => _recognition.Writer.TryWrite(documentId);
+    public void EnqueueRecognition(long documentId, bool isArchive = false)
+    {
+        if (isArchive) { _archive[documentId] = true; }
+        _recognition.Writer.TryWrite(documentId);
+    }
+
+    /// <summary>Whether the document was queued as one of the archive; asked once, when its turn comes.</summary>
+    public bool TakeArchive(long documentId) => _archive.TryRemove(documentId, out _);
 
     public ChannelReader<long> RecognitionReader => _recognition.Reader;
 

@@ -38,31 +38,61 @@ public sealed class DocumentActions(
     DocumentProcessingQueue queue,
     DocumentAnalysisService analysis,
     ArchiveNumberService numbers,
+    RecipientPresets presets,
     Ai.DocumentAiQueue ai)
 {
+    /// <summary>What the recognition writes: a person who takes a document over decides about it as they saw it.</summary>
+    private static readonly string[] Recognised =
+    [
+        nameof(Document.Title), nameof(Document.RecipientId), nameof(Document.CorrespondentId), nameof(Document.DocumentTypeId), nameof(Document.DocumentDate),
+        nameof(Document.ProjectId), nameof(Document.StorageLocationId), nameof(Document.GrossAmount), nameof(Document.NetAmount), nameof(Document.TaxAmount),
+        nameof(Document.Currency), nameof(Document.DueDate), nameof(Document.InvoiceNumber), nameof(Document.Recognition), nameof(Document.IsAutoFiled),
+    ];
+
     /// <summary>
     /// The inbox's "Confirm": files the document (out of the staging area into <paramref name="storageLocationId"/>, else its target or the default; a found
     /// file stays where it is unless <paramref name="refile"/> moves it where the template of its location puts it), marks it reviewed and – for a found file
     /// nobody has read yet – starts its text recognition now. What the caller changed carries the note of the person already
     /// (<see cref="RecognitionNotes.Decided"/>); everything else that was recognised counts as confirmed from here on and is learned from, but for
     /// <paramref name="unseen"/>, the fields the person was not shown. The document must wait in the inbox and not be in the middle of its processing.
+    /// <para>
+    /// The recognition may have worked on the document since the caller loaded it (moving the files of a selection takes a while): what is saved is the document
+    /// as the caller has it, so the row names the place and the values its path was made from. <paramref name="isOneOfMany"/>: the caller calls
+    /// <see cref="RecogniseUndecided"/> once at the end.
+    /// </para>
     /// </summary>
-    public async Task<FilingResult> ConfirmAsync(Document document, long? storageLocationId, bool refile, CancellationToken ct, IReadOnlyCollection<string>? unseen = null)
+    public async Task<FilingResult> ConfirmAsync(
+        Document document, long? storageLocationId, bool refile, CancellationToken ct, IReadOnlyCollection<string>? unseen = null, bool isOneOfMany = false)
     {
         var mode = document.IsStaged ? FilingMode.FromStaging : refile ? FilingMode.RefileByTemplate : FilingMode.KeepInPlace;
-        var before = (document.Recognition, document.IsAutoFiled);
         var notes = RecognitionNotes.Of(document);
+        if (unseen?.Contains(RecognitionField.Recipient) != true && DocumentAnalysisService.IsOpenGuessOfAi(notes[RecognitionField.Recipient]))
+        {
+            // held back until now: a guess of MatAi hands on nothing
+            var hadPlace = document.StorageLocationId is not null;
+            await db.Entry(document).Collection(d => d.DocumentTags).LoadAsync(ct);
+            await presets.ApplyAsync(document, document.RecipientId, notes, user.UserId, ct);
+            notes.SaveTo(document);
+            await db.SaveChangesAsync(ct);
+            storageLocationId = hadPlace ? storageLocationId : document.StorageLocationId ?? storageLocationId;
+        }
+
+        var before = (document.Recognition, document.IsAutoFiled);
         notes.ConfirmAll(unseen);
         notes.SaveTo(document);
         document.IsAutoFiled = false;
+        Hold(document, true);
 
         var result = await filing.FileAsync(document, storageLocationId, mode, user.UserId, ct);
         if (!result.Success)
         {
             // It still waits, with its suggestions as they were.
             (document.Recognition, document.IsAutoFiled) = before;
+            Hold(document, false);
             return result;
         }
+
+        await KeepTagsAsync(document, ct);
 
         if (document.OcrState == OcrState.Deferred)
         {
@@ -70,9 +100,49 @@ public sealed class DocumentActions(
             await ReadAgainAsync(document, ct);
         }
 
-        // what was decided here may tell what the documents that still wait are
-        queue.EnqueueRecognition(RecognitionJobs.Undecided);
+        if (!isOneOfMany) { RecogniseUndecided(); }
         return result;
+    }
+
+    /// <summary>What was decided about one document may tell what the ones that still wait are.</summary>
+    public void RecogniseUndecided() => queue.EnqueueRecognition(RecognitionJobs.Undecided);
+
+    /// <summary>The next save writes every recognised field, also one that did not change here.</summary>
+    private void Hold(Document document, bool isHeld)
+    {
+        foreach (var field in Recognised)
+        {
+            var property = db.Entry(document).Property(field);
+            property.IsModified = isHeld || !Equals(property.CurrentValue, property.OriginalValue);
+        }
+    }
+
+    /// <summary>The tags as the caller had them, where the recognition put one on or took one off in the meantime.</summary>
+    private async Task KeepTagsAsync(Document document, CancellationToken ct)
+    {
+        if (!db.Entry(document).Collection(d => d.DocumentTags).IsLoaded)
+        {
+            return;
+        }
+
+        var seen = document.DocumentTags.Select(t => t.TagId).ToList();
+        var there = await db.DocumentTags.AsNoTracking().Where(t => t.DocumentId == document.Id).Select(t => t.TagId).ToListAsync(ct);
+        if (there.Except(seen).Any())
+        {
+            await db.DocumentTags.Where(t => t.DocumentId == document.Id && !seen.Contains(t.TagId)).ExecuteDeleteAsync(ct);
+        }
+
+        foreach (var link in document.DocumentTags.Where(t => !there.Contains(t.TagId)).ToList())
+        {
+            document.DocumentTags.Remove(link);
+            db.Entry(link).State = EntityState.Detached;
+            document.DocumentTags.Add(new DocumentTag
+            {
+                DocumentId = document.Id, TagId = link.TagId, CreateDate = link.CreateDate, UpdateDate = link.UpdateDate, CreateUserId = link.CreateUserId, UpdateUserId = link.UpdateUserId,
+            });
+        }
+
+        await db.SaveChangesAsync(ct);
     }
 
     /// <summary>Waves a document of the inbox away. The file is never touched; the row keeps a storage search from offering it again.</summary>

@@ -61,6 +61,112 @@ public sealed class RecipientAnalysisTests(PaperFactory site) : IClassFixture<Pa
     }
 
     [DbFact]
+    public async Task A_guessed_recipient_puts_the_document_into_no_project_others_see()
+    {
+        var seed = await SeedAsync();
+        var id = await AddAsync(d => d.OcrText = Letter("Frau Sabine Beispiel\nc/o Elektro Muster GmbH\nIndustriestr. 7\n50829 Köln"));
+        var document = await AnalyzeAsync(id);
+        Assert.True(RecognitionNotes.Of(document)[RecognitionField.Recipient] is { Unsure: true }, document.Recognition);
+        Assert.Equal((seed.Company, (long?)null), (document.RecipientId!.Value, document.ProjectId));
+        Assert.Equal([seed.CompanyTag], document.DocumentTags.Select(t => t.TagId));
+    }
+
+    [DbFact]
+    public async Task A_recipient_of_MatAi_hands_on_its_presets_when_a_person_takes_it_over()
+    {
+        var seed = await SeedAsync();
+        var id = await AddAsync(d =>
+        {
+            (d.RecipientId, d.OcrText, d.Title, d.ReviewState, d.RelativePath) = (seed.Company, "Notiz ohne Namen", "Von MatAi", ReviewState.Pending, "Von MatAi.pdf");
+            d.StorageLocationId = seed.Archive;
+            Note(d, RecognitionField.Recipient, new RecognitionNote { Source = RecognitionSource.Ai, Kind = ReasonKind.Ai, Unsure = true });
+        });
+
+        // the recognition comes by again: it is still a guess
+        await RecogniseAsync(id);
+        var waiting = await LoadAsync(id);
+        Assert.Equal((seed.Company, (long?)null, 0), (waiting.RecipientId!.Value, waiting.ProjectId, waiting.DocumentTags.Count));
+
+        await ConfirmAsync(id);
+        var taken = await LoadAsync(id);
+        Assert.Equal((ReviewState.Reviewed, seed.CompanyProject), (taken.ReviewState, taken.ProjectId!.Value));
+        Assert.Equal([seed.CompanyTag], taken.DocumentTags.Select(t => t.TagId));
+    }
+
+    [DbFact]
+    public async Task What_is_taken_over_is_the_document_as_the_person_had_it()
+    {
+        var seed = await SeedAsync();
+        var name = Guid.NewGuid().ToString("N") + ".pdf";
+        await File.WriteAllTextAsync(Path.Combine(StagingRoot, name), "%PDF-1.4 taken over");
+        var id = await AddAsync(d =>
+        {
+            (d.IsStaged, d.RelativePath, d.Title, d.RecipientId, d.StorageLocationId) = (true, name, "Während der Ablage", seed.Company, seed.CompanyArchive);
+            Note(d, RecognitionField.Recipient, new RecognitionNote { Source = RecognitionSource.Marks, Kind = ReasonKind.Address });
+            Note(d, RecognitionField.Location, new RecognitionNote { Source = RecognitionSource.Preset, RecipientId = seed.Company });
+        });
+
+        using (var scope = site.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var held = await db.Documents.Include(d => d.DocumentTags).SingleAsync(d => d.Id == id);
+
+            // the recognition gets to it while the files of the selection before it are moved
+            await UpdateAsync(id, d =>
+            {
+                (d.RecipientId, d.StorageLocationId, d.CorrespondentId) = (seed.Other, null, seed.Supplier);
+                d.DocumentTags.Add(new DocumentTag { TagId = seed.OtherTag, CreateDate = DateTime.UtcNow, UpdateDate = DateTime.UtcNow });
+            });
+
+            var result = await scope.ServiceProvider.GetRequiredService<DocumentActions>().ConfirmAsync(held, held.StorageLocationId, refile: false, default);
+            Assert.True(result.Success, result.Error);
+        }
+
+        var document = await LoadAsync(id);
+        Assert.Equal((seed.Company, seed.CompanyArchive, (long?)null), (document.RecipientId!.Value, document.StorageLocationId!.Value, document.CorrespondentId));
+        Assert.Empty(document.DocumentTags);
+        Assert.True(File.Exists(Path.Combine(seed.CompanyRoot, document.RelativePath)));
+    }
+
+    [DbFact]
+    public async Task A_document_taken_over_while_it_waited_for_the_recognition_is_left_alone()
+    {
+        var seed = await SeedAsync();
+        var id = await AddAsync(d => (d.ReviewState, d.OcrText) = (ReviewState.Reviewed, Letter("Elektro Muster GmbH\nIndustriestr. 7\n50829 Köln")));
+        using (var scope = site.Services.CreateScope())
+        {
+            Assert.False(await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(id, default, isArchive: false));
+        }
+
+        Assert.Null((await LoadAsync(id)).RecipientId);
+        Assert.True(await RecogniseAsync(id)); // somebody asked for the archive
+        Assert.Equal(seed.Company, (await LoadAsync(id)).RecipientId);
+    }
+
+    [DbFact]
+    public async Task The_documents_of_a_deleted_recipient_count_as_without_one()
+    {
+        await SeedAsync();
+        var gone = await AddRecipientAsync("Doppelt angelegt", UpdateState.Deleted);
+        var id = await AddAsync(d => (d.ReviewState, d.OcrText, d.RecipientId) = (ReviewState.Reviewed, "Text", gone));
+        using var scope = site.Services.CreateScope();
+        Assert.True(await scope.ServiceProvider.GetRequiredService<RecognitionJobs>().WithoutRecipient().AnyAsync(d => d.Id == id));
+    }
+
+    [DbFact]
+    public async Task A_doubtful_total_says_so_and_a_credit_note_filed_as_an_invoice_keeps_its_minus()
+    {
+        var seed = await SeedAsync();
+        var guess = await AnalyzeAsync(await AddAsync(d => d.OcrText = "Rechnung\nStuhl 40,00\nTisch 90,00\nSumme 40,00"));
+        Assert.True(RecognitionNotes.Of(guess)[RecognitionField.Amount] is { Unsure: true, Value.Length: > 0 });
+
+        await SetTypeAsync(seed.Credit, UpdateState.Deleted);
+        var credit = await AnalyzeAsync(await AddAsync(d => d.OcrText = "Gutschrift Nr. 88\nDatum 05.06.2026\nWir erstatten Ihnen:\nGesamtbetrag 119,00 EUR"));
+        await SetTypeAsync(seed.Credit, UpdateState.Created);
+        Assert.Equal(-119m, credit.GrossAmount);
+    }
+
+    [DbFact]
     public async Task What_a_person_or_the_import_gave_stays_and_a_tag_taken_off_does_not_come_back()
     {
         var seed = await SeedAsync();
@@ -507,6 +613,15 @@ public sealed class RecipientAnalysisTests(PaperFactory site) : IClassFixture<Pa
     {
         using var scope = site.Services.CreateScope();
         return Add(scope.ServiceProvider.GetRequiredService<AppDbContext>(), new Correspondent { Name = name });
+    }
+
+    private async Task<long> AddRecipientAsync(string name, UpdateState state)
+    {
+        using var scope = site.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var id = Add(db, new Recipient { Name = name });
+        await db.Recipients.Where(r => r.Id == id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UpdateState, state));
+        return id;
     }
 
     private async Task SetTypeAsync(long id, UpdateState state)

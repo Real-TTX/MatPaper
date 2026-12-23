@@ -465,3 +465,6 @@ html.mp-has-scanner, html.mp-has-scanner body { background: black; }
 
 /* ---- The code of the sign-in at MatCloud (System › App connections) ---- */
 .mp-cloud-code { font-size: 1.5rem; font-weight: 600; letter-spacing: .08em; }
+
+/* ---- A picker with a long name in it (the companies among the recipients): the name ends before the ×, not under it ---- */
+.mat-picker__trigger.is-clearable .mat-picker__value { padding-right: 0; margin-right: 30px; }

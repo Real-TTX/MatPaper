@@ -154,6 +154,9 @@ public sealed class RecipientPageTests(PaperFactory site) : IClassFixture<PaperF
         Assert.DoesNotContain("/Recipients/Edit", seen);
         Assert.DoesNotContain("handler=Assign", seen);
         Assert.DoesNotContain("Neueste Post", seen);   // the administrator's own document
+        await DbAsync(db => db.Recipients.Where(r => r.Id == family).ExecuteUpdateAsync(s => s.SetProperty(r => r.Notes, "Kündigung droht")));
+        Assert.Contains("/Recipients/Edit?id=" + family, await PageAsync(browser, "/Recipients?Search=droht"));
+        Assert.DoesNotContain("Familie Mustermann", await PageAsync(alice, "/Recipients?Search=droht"));   // nor do the notes tell by being found
         Assert.StartsWith("/Account/AccessDenied", Browser.PathOf((await alice.GetAsync($"/Recipients/Edit?id={family}")).Headers.Location!));
         var token = Form(await PageAsync(alice, "/Account"));
         Assert.StartsWith("/Account/AccessDenied", Browser.PathOf((await alice.PostAsync("/Recipients?handler=Assign", token)).Headers.Location!));

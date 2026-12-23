@@ -171,7 +171,7 @@ public static class DocumentQuery
         {
             var ids = filter.RecipientIds.ToList();
             var withNone = ids.Contains(0);
-            query = query.Where(d => (withNone && d.RecipientId == null)
+            query = query.Where(d => (withNone && (d.RecipientId == null || d.Recipient!.UpdateState == UpdateState.Deleted))
                 || (d.RecipientId.HasValue && ids.Contains(d.RecipientId.Value)));
         }
 

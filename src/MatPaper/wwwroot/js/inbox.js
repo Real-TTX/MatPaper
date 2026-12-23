@@ -129,7 +129,10 @@
                 next.classList.add("is-expanded");
                 next.querySelector("[data-inbox-more]").setAttribute("aria-expanded", "true");
             }
+            // why the last action failed stays until the next one
+            var alerts = Array.prototype.slice.call(old.querySelectorAll("[data-inbox-alert]"));
             old.replaceWith(next);
+            alerts.reverse().forEach(function (alert) { next.querySelector(".mat-card__body").prepend(alert); });
             window.MatPaper.refresh(next);
             if (form) { carry(typed, form); nameMore(form); }
             if (active) {
@@ -201,7 +204,9 @@
         var body = new URLSearchParams(new FormData(form));
         extra.forEach(function (pair) { body.append(pair[0], pair[1]); });
 
-        fetch(form.action, { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch", Accept: "application/json" }, body: body })
+        var leaving = false;
+        // not form.action: the buttons of the selection are called "action"
+        fetch(form.getAttribute("action"), { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "fetch", Accept: "application/json" }, body: body })
             .then(function (r) {
                 if (r.ok && (r.headers.get("Content-Type") || "").indexOf("application/json") >= 0) { return r.json().then(function (answer) { return settle(answer, card); }); }
                 // no answer for a script: let the browser send the form and show what comes
@@ -210,10 +215,12 @@
                     input.type = "hidden"; input.name = pair[0]; input.value = pair[1];
                     form.appendChild(input);
                 });
+                leaving = true;
                 form.submit();
             })
             .catch(function () { complain(card, list.getAttribute("data-t-offline"), "danger"); })
             .then(function () {
+                if (leaving) { return; }
                 form._mpSending = false;
                 if (submitter) { submitter.classList.remove("is-loading"); submitter.removeAttribute("aria-busy"); }
             });
@@ -308,7 +315,7 @@
 
         doc.addEventListener("change", function (event) {
             var t = event.target;
-            if (t && t.matches && t.matches("input[data-select-row], input[data-select-all]")) { allFlag.value = "false"; refresh(); }
+            if (t && t.matches && t.matches("input[data-select-row], input[data-select-all]")) { refresh(); }
         });
         allButton.addEventListener("click", function () {
             allFlag.value = all() ? "false" : "true";

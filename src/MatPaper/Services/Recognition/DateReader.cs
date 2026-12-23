@@ -113,7 +113,7 @@ public static partial class DateReader
         if (dates.Count > 0 && dates[0].Score >= Enough)
         {
             var (best, score) = dates[0];
-            var unsure = score < Sure || (dates.Count > 1 && score - dates[1].Score < Lead);
+            var unsure = score < Sure || (dates.Count > 1 && score - dates[1].Score < Lead) || (letter.IsEnglish && PrintedDates.IsEitherWay(best.Text) && !letter.Lines.Any(l => PrintedDates.SettlesOrder(l.Text)));
             return new DateReading(best.Date, new RecognitionNote { Source = RecognitionSource.Text, Kind = best.Kind, Value = best.Text, Unsure = unsure });
         }
 

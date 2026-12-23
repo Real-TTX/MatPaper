@@ -24,6 +24,29 @@ public sealed class CorrespondentReaderTests
     // ----- names ------------------------------------------------------------------------------------------
 
     [Theory]
+    [InlineData("Zahlungsart: PayPal")]
+    [InlineData("Zahlungsart     PayPal")]
+    [InlineData("Bezahlt mit PayPal")]
+    [InlineData("Krankenkasse: PayPal")]
+    public void Whom_a_bill_was_paid_through_did_not_write_it(string line)
+        => Assert.Null(Read($"Fahrradladen Speiche\n{Address}Rechnungsnummer: 88\n{line}\nVersandart: DHL Paket\nRechnung\n", new NamedCandidate(1, "PayPal"), new NamedCandidate(2, "DHL")));
+
+    [Fact]
+    public void The_insurer_stays_the_sender_of_a_letter_about_its_customer()
+        => Assert.Equal(1, Read("""
+            Versicherung Nord AG
+            Am Markt 1 · 20095 Hamburg
+
+            Frau Sabine Beispiel
+            Gartenstr. 8
+            50996 Köln
+
+            Versicherungsnehmer: Max Mustermann
+            Leistungsabrechnung
+            Sehr geehrte Frau Beispiel,
+            """, new NamedCandidate(1, "Versicherung Nord"))!.CorrespondentId);
+
+    [Theory]
     [InlineData("OBI", "Immobilien Beispiel GmbH")]
     [InlineData("ING", "Ihre Zahlungsbedingungen")]
     [InlineData("E.ON", "Telefon und Internet")]

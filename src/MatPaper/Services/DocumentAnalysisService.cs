@@ -304,7 +304,7 @@ public sealed class DocumentAnalysisService
         var isSure = reading is { CorrespondentId: not null, Note: { Unsure: false, Source: RecognitionSource.Marks or RecognitionSource.EInvoice } };
 
         // An own letter looks like every other own letter, whoever it went to.
-        var learned = isSure || recipient is { IsSender: true } ? null : LearnedCorrespondent(run, recipient);
+        var learned = isSure || recipient is { IsSender: true, Note.Unsure: false } ? null : LearnedCorrespondent(run, recipient);
         if (learned is not null)
         {
             writer.Correspondent(learned.CorrespondentId, new RecognitionNote
@@ -503,11 +503,14 @@ public sealed class DocumentAnalysisService
         var hasTotal = typeName is null || (MoneyWords.Any(typeName.Contains) && !typeName.Contains("gehalt") && !typeName.Contains("lohn"));
         if (hasTotal && InvoiceAmountReader.Read(run.Input.Text) is { } amount)
         {
-            // A credit note gives money back: negative, so a sum over invoices and credit notes is right.
-            var sign = typeName is not null && CreditWords.Any(typeName.Contains) ? -1 : 1;
+            // A credit note gives money back: negative, so a sum over invoices and credit notes is right. Not everybody has a type of that name.
+            var sign = (typeName is not null && CreditWords.Any(typeName.Contains)) || TypeReader.KindOf(new LetterText(run.Input.Text), run.Input) == LetterKind.CreditNote ? -1 : 1;
             decimal? Signed(decimal? value) => value is decimal v ? (sign < 0 ? -Math.Abs(v) : v) : null;
-            run.Writer.Amounts(Signed(amount.Gross)!.Value, Signed(amount.Net), Signed(amount.Tax), amount.Currency,
-                new RecognitionNote { Source = RecognitionSource.Text, Kind = ReasonKind.Label });
+            var note = new RecognitionNote { Source = RecognitionSource.Text, Kind = ReasonKind.Label, Value = amount.Text is { } words ? LetterText.Shorten(words, 60) : null, Unsure = amount.Unsure };
+            if (!run.Keeps(RecognitionField.Amount, note))
+            {
+                run.Writer.Amounts(Signed(amount.Gross)!.Value, Signed(amount.Net), Signed(amount.Tax), amount.Currency, note);
+            }
         }
         else if (!run.Keeps(RecognitionField.Amount, null))
         {
@@ -570,13 +573,8 @@ public sealed class DocumentAnalysisService
             => new() { Source = RecognitionSource.Learned, Kind = ReasonKind.Habit, Count = count, DocumentId = documentId };
     }
 
-    /// <summary>
-    /// A project shows its documents to everybody it is shared with, from the moment the document is in it: on its own the learning only puts one into a project
-    /// that opens it to nobody else.
-    /// </summary>
     private Task<bool> KeepsToItselfAsync(long projectId, Document document, CancellationToken ct)
-        => _db.Projects.AnyAsync(p => p.Id == projectId && p.UpdateState != UpdateState.Deleted
-            && (document.IsCommon || (p.OwnerId == document.OwnerId && !p.IsCommon && !p.Shares.Any(s => s.UpdateState != UpdateState.Deleted))), ct);
+        => _db.Projects.ThatKeepToThemselves(document).AnyAsync(p => p.Id == projectId, ct);
 
     private async Task ApplyPresetsAsync(Run run, CancellationToken ct)
     {
@@ -587,11 +585,15 @@ public sealed class DocumentAnalysisService
 
         var document = run.Document;
         var before = (Tags: document.DocumentTags.Select(t => t.TagId).ToHashSet(), document.ProjectId, document.StorageLocationId);
-        await _presets.ApplyAsync(document, document.RecipientId, run.Writer.Notes, run.ActingUserId, ct);
+        var recipient = run.Writer.Notes[RecognitionField.Recipient];
+        await _presets.ApplyAsync(document, IsOpenGuessOfAi(recipient) ? null : document.RecipientId, run.Writer.Notes, run.ActingUserId, ct, isGuess: recipient is { Unsure: true, Confirmed: false });
         AddTagChanges(run.Changed, before.Tags, document);
         if (before.ProjectId != document.ProjectId) { run.Changed.Add(RecognitionField.Project); }
         if (before.StorageLocationId != document.StorageLocationId) { run.Changed.Add(RecognitionField.Location); }
     }
+
+    /// <summary>A recipient MatAi suggested hands on nothing until a person has taken it over (<see cref="DocumentActions.ConfirmAsync"/>).</summary>
+    internal static bool IsOpenGuessOfAi(RecognitionNote? recipient) => recipient is { Source: RecognitionSource.Ai, Confirmed: false };
 
     private static void AddTagChanges(HashSet<string> changed, HashSet<long> before, Document document)
     {

@@ -44,6 +44,9 @@ internal sealed partial class LetterLayout
     private const int HeadLines = 12;
     private const int AddressReach = 45;
 
+    /// <summary>So many lines at the top are the letterhead when nobody knows where the address field is.</summary>
+    private const int TopLines = 4;
+
     /// <summary>Two address blocks of one letter's head stand no further apart than this; the next one belongs to the foot.</summary>
     private const int HeadBlocksApart = 14;
 
@@ -129,6 +132,16 @@ internal sealed partial class LetterLayout
     /// </summary>
     public bool IsBehindReturnAddress(NameHit hit) => ReturnAddress().IsMatch(LineBefore(hit));
 
+    /// <summary>
+    /// The line is where a sender prints its own name: above the address field, or among the first lines when the field is not known. "Versicherungsnehmer: ..." and
+    /// "Bescheid für ..." stand below.
+    /// </summary>
+    public bool IsLetterhead(NameHit hit)
+    {
+        var line = Text.Words[hit.First].Line;
+        return Address is { FirstLine: > 0, Trust: not AddressTrust.Top } field ? line < field.FirstLine : Text.Text.Split('\n').Take(line).Count(l => !string.IsNullOrWhiteSpace(l)) < TopLines;
+    }
+
     /// <summary>What stands before a name in its line.</summary>
     private string LineBefore(NameHit hit)
     {
@@ -147,6 +160,9 @@ internal sealed partial class LetterLayout
 
         return BankName().IsMatch(Text.Slice(hit.First, hit.Last)) || Bank().IsMatch(LineBefore(hit));
     }
+
+    /// <summary>Whom the bill is paid through, who brings the parcel, who insures the patient: "Zahlungsart: PayPal" is not from PayPal.</summary>
+    public bool IsThirdParty(NameHit hit) => ThirdParty().IsMatch(LineBefore(hit));
 
     /// <summary>What stands before a place in its line, or the line above when it is the first thing in it: the label of a value.</summary>
     public string LabelBefore(int index)
@@ -356,6 +372,9 @@ internal sealed partial class LetterLayout
     /// <summary>The columns of a line: what stands apart by a wide gap.</summary>
     [GeneratedRegex(@"\S+(?:[ ]{1,3}\S+)*")]
     private static partial Regex Column();
+
+    [GeneratedRegex(@"\b(?:Zahlungs?(?:art|weise|methode|mittel)|Zahlung\s+(?:per|mit|über|via)|(?:be|ge)zahlt\s+(?:mit|per|über|via)|Versandart|(?:Versand|Lieferung|Zustellung)\s+(?:mit|per|durch|via)|Paketdienst|Krankenkasse|Krankenversicherung|Kostenträger|Versicherung|Versicherer|Payment\s+method|Paid\s+(?:with|via|by)|Shipping\s+method|Shipped\s+(?:with|via|by)|Carrier)\W*$", Loose)]
+    private static partial Regex ThirdParty();
 
     /// <summary>"Kundennummer: 4711", "Datum der Rechnung: 28. Februar 2026" behind something else in one line.</summary>
     [GeneratedRegex(@"\S\s+(?<label>(?:(?:Ihre?|Unsere?|Your|Our)\s+)?(?:[\p{L}.\-]*(?:nummer|datum|zeichen|zeitraum|date|number)|[\p{L}.]+-?Nr\b)\.?(?:\s(?:der|des)\s\p{L}+)?\s?:?\s+\S*\d.*|(?:\p{L}[\p{L}.\-]{4,}|geb\.)\s?:\s+\S.*)$", Loose)]

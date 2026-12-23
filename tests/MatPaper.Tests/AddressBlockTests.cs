@@ -96,6 +96,14 @@ public sealed class AddressBlockTests
         Assert.Null(await ReadAsync([.. Block(130, 55, "Firma A GmbH", "Hauptstr. 1", "10115 Berlin"), .. Body()]));
     }
 
+    [Fact]
+    public async Task A_heading_on_the_right_goes_before_the_seller_on_the_left()
+    {
+        var seller = Block(25, 60, "Kleines SaaS GmbH", "Musterstr. 1", "10115 Berlin");
+        Assert.Equal("Firma A GmbH\nLindenweg 12\n50667 Musterstadt", await ReadAsync([.. seller, .. Block(118, 55, "Bill to", "Firma A GmbH", "Lindenweg 12", "50667 Musterstadt"), .. Body()]));
+        Assert.Equal("Kleines SaaS GmbH\nMusterstr. 1\n10115 Berlin", await ReadAsync([.. seller, .. Block(118, 60, "Firma A GmbH", "Lindenweg 12", "50667 Musterstadt"), .. Body()]));
+    }
+
     // ---------------------------------------------------------------- whose it is
 
     [Fact]

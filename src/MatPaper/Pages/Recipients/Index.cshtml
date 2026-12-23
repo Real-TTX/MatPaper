@@ -7,7 +7,7 @@
 
 <div class="mat-list">
     <mp-toolbar id="recipients" label='@L["Recipients"]' count="Model.TotalCount" singular="{0} recipient" plural="{0} recipients">
-        <mp-toolbar-search name="Search" value="@Model.Search" placeholder='@L["Name, address or notes"]' />
+        <mp-toolbar-search name="Search" value="@Model.Search" placeholder='@(Model.CanEdit ? L["Name, address or notes"] : L["Name"])' />
         <mp-toolbar-sort value="@Model.Sort">
             <option value="name_asc">@L["Name (A–Z)"]</option>
             <option value="name_desc">@L["Name (Z–A)"]</option>

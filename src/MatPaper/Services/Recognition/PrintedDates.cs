@@ -73,6 +73,15 @@ internal static partial class PrintedDates
         return found;
     }
 
+    /// <summary>03/04/2026 is 3 April or 4 March, whoever writes it.</summary>
+    public static bool IsEitherWay(string date)
+        => Slashed().Match(date) is { Success: true } m && int.TryParse(m.Groups["d"].Value, out var first) && int.TryParse(m.Groups["m"].Value, out var second)
+            && first <= 12 && second <= 12 && first != second;
+
+    /// <summary>Another date of the letter has a day after the 12th, so it shows which way round its writer has them.</summary>
+    public static bool SettlesOrder(string line)
+        => Slashed().Matches(line).Any(m => int.TryParse(m.Groups["d"].Value, out var first) && int.TryParse(m.Groups["m"].Value, out var second) && (first > 12) != (second > 12));
+
     /// <summary>A day and a month without the year ("bis zum 28.03."): the first such day on or after <paramref name="from"/>.</summary>
     public static IReadOnlyList<PrintedDate> WithoutYear(string line, DateTime from)
     {

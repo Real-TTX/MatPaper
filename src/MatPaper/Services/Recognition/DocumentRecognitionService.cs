@@ -54,9 +54,9 @@ public sealed class DocumentRecognitionService(
 
     /// <summary>
     /// Recognises a document again from its text, without its file: everything nobody decided while it waits in an inbox, only the recipient (and its tags) of
-    /// one in the archive. True when something changed.
+    /// one in the archive, and that only when somebody asked for it (<paramref name="isArchive"/>). True when something changed.
     /// </summary>
-    public async Task<bool> RecogniseAsync(long documentId, CancellationToken ct)
+    public async Task<bool> RecogniseAsync(long documentId, CancellationToken ct, bool isArchive = true)
     {
         Document? document = null;
         var isInArchive = await db.Documents.AnyAsync(d => d.Id == documentId && d.ReviewState == ReviewState.Reviewed, ct);
@@ -68,6 +68,11 @@ public sealed class DocumentRecognitionService(
             }
 
             isInArchive = row.ReviewState == ReviewState.Reviewed;
+            if (isInArchive && !isArchive)
+            {
+                return false; // taken over while it waited for its turn
+            }
+
             var result = await analysis.AnalyzeAsync(row, new AnalysisOptions { StoredOnly = true, RecipientOnly = isInArchive }, actingUserId: null, ct);
             if (result.AnythingChanged)
             {

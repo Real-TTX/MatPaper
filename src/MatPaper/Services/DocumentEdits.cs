@@ -130,7 +130,7 @@ public sealed class DocumentEdits(AppDbContext db, CurrentUser user, RecipientPr
         foreach (var link in document.DocumentTags.Where(t => !wanted.Contains(t.TagId)).ToList())
         {
             document.DocumentTags.Remove(link);
-            db.DocumentTags.Remove(link);
+            if (link.Id != 0) { db.DocumentTags.Remove(link); } // one the presets have only just put on is not in the database yet
             changed(RecognitionField.Tag(link.TagId));
         }
     }

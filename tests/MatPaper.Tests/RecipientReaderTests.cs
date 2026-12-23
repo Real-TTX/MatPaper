@@ -41,6 +41,70 @@ public sealed class RecipientReaderTests
         return reading;
     }
 
+    // ----- letters about a recipient, to somebody else ----------------------------------------------------
+
+    [Fact]
+    public void A_tax_assessment_sent_to_the_adviser_was_not_written_by_the_company()
+        => Expect(Letter("""
+            Finanzamt Köln-Mitte
+            Blaubach 7 · 50676 Köln
+
+            Steuerkanzlei Schmidt
+            Ringstr. 1
+            50667 Köln
+
+            Steuernummer: 215/5012/3456
+            Bescheid für 2025 über Körperschaftsteuer
+            Firma A GmbH
+            Sehr geehrte Damen und Herren,
+            festgesetzt werden 1.200,00 EUR.
+            """), FirmaA, ReasonKind.Tax, unsure: true);
+
+    [Theory]
+    [InlineData("Versicherungsnehmer: Max Mustermann")]
+    [InlineData("Patient   Max Mustermann")]
+    public void A_name_in_the_reference_block_is_no_letterhead(string reference)
+    {
+        var reading = RecipientReader.Read(Letter($"""
+            Versicherung Nord AG
+            Am Markt 1 · 20095 Hamburg
+
+            Frau Sabine Beispiel
+            Gartenstr. 8
+            50996 Köln
+
+            {reference}
+            Leistungsabrechnung
+            Sehr geehrte Frau Beispiel,
+            anbei die Abrechnung.
+            """));
+        Assert.True(reading is null or { Note.Unsure: true }, $"{reading}");
+    }
+
+    [Fact]
+    public void An_invoice_the_company_sends_is_still_its_own()
+        => Expect(Letter("""
+            Firma A GmbH
+            Firma A GmbH · Lindenweg 12 · 50667 Köln
+
+            Bäckerei Krume GmbH
+            Backgasse 4
+            53111 Bonn
+
+            Rechnung 2026-044
+            Sehr geehrte Damen und Herren,
+            wir berechnen Ihnen 595,00 EUR.
+            Steuernummer: 215/5012/3456
+            """), FirmaA, ReasonKind.Sender, isSender: true);
+
+    [Fact]
+    public void The_customer_number_of_another_supplier_does_not_overrule_the_name_of_the_buyer()
+    {
+        RecognitionInput Invoice(string? buyer) => Letter("") with { Invoice = new InvoiceData("Bürobedarf Ost", null, null, null, null) { BuyerName = buyer, BuyerId = "4711" } };
+        Assert.Equal(FirmaB.Id, RecipientReader.Read(Invoice(FirmaB.Name))!.RecipientId);
+        Assert.Equal(FirmaA.Id, RecipientReader.Read(Invoice(null))!.RecipientId);
+    }
+
     // ----- the address field ------------------------------------------------------------------------------
 
     [Theory]

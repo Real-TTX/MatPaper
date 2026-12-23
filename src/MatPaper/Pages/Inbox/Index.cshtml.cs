@@ -477,7 +477,7 @@ public class IndexModel : PageModel
         foreach (var document in documents.Where(IsOpen))
         {
             var row = rows.GetValueOrDefault(document.Id);
-            var result = await _actions.ConfirmAsync(document, document.StorageLocationId ?? row?.StorageLocationId, refile || row is { Refile: true }, ct, unseen.GetValueOrDefault(document.Id));
+            var result = await _actions.ConfirmAsync(document, document.StorageLocationId ?? row?.StorageLocationId, refile || row is { Refile: true }, ct, unseen.GetValueOrDefault(document.Id), isOneOfMany: true);
             if (result.Success)
             {
                 filed.Add(document.Id);
@@ -487,6 +487,8 @@ public class IndexModel : PageModel
                 firstError ??= result.Error;
             }
         }
+
+        if (filed.Count > 0) { _actions.RecogniseUndecided(); }
 
         var parts = new List<string> { _l["{0} filed", filed.Count].Value };
         if (documents.Count(d => d.ReviewState == ReviewState.Pending && d.OcrState == OcrState.Pending) is var processing and > 0)

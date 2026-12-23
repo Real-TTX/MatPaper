@@ -139,14 +139,9 @@ public sealed class DocumentAiService(
             .Take(DocumentAiAdvisor.MaxTagsOffered).Select(t => new NamedCandidate(t.Id, t.Name)).ToList();
     }
 
-    /// <summary>
-    /// A project shows its documents to everybody it is shared with, and nobody has looked at the suggestion yet: so only projects that show the document to
-    /// nobody new. Any for a document of everybody, else the owner's own that are shared with nobody.
-    /// </summary>
+    /// <summary>Nobody has looked at the suggestion yet: only projects that show the document to nobody new.</summary>
     private static async Task<IReadOnlyList<NamedCandidate>> ProjectsAsync(AppDbContext db, Document document, CancellationToken ct)
-        => await db.Projects.AsNoTracking()
-            .Where(p => p.UpdateState != UpdateState.Deleted
-                && (document.IsCommon || (document.OwnerId != null && p.OwnerId == document.OwnerId && !p.IsCommon && p.Shares.All(s => s.UpdateState == UpdateState.Deleted))))
+        => await db.Projects.AsNoTracking().ThatKeepToThemselves(document)
             .OrderBy(p => p.Name).ThenBy(p => p.Id).Take(DocumentAiAdvisor.MaxProjects)
             .Select(p => new NamedCandidate(p.Id, p.Name, null, null, null, null)).ToListAsync(ct);
 

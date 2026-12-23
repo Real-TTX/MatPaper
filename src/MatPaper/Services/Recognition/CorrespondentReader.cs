@@ -71,7 +71,9 @@ public static partial class CorrespondentReader
         }
 
         var letter = LetterLayout.Of(input);
-        return recipient is { IsSender: true } ? OtherSide(input, letter, candidates) : FromLetter(input, letter, sides, candidates);
+        return recipient is { IsSender: true }
+            ? OtherSide(input, letter, candidates) ?? (recipient.Note.Unsure ? FromLetter(input, letter, sides, candidates) : null)
+            : FromLetter(input, letter, sides, candidates);
     }
 
     // ----- the e-invoice ----------------------------------------------------------------------------------
@@ -391,7 +393,7 @@ public static partial class CorrespondentReader
         }
 
         score += (letter.Text.Words[hit.First].Line == 0 ? 6 : 0) + (hit.LegalFormFollows && name.HasLegalForm ? 4 : 0) - (4 * hit.Cost);
-        return letter.IsBank(hit) ? score / 5 : score;
+        return letter.IsBank(hit) || letter.IsThirdParty(hit) ? score / 5 : score;
     }
 
     /// <summary>The other find is a longer name around this one.</summary>

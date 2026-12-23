@@ -44,12 +44,13 @@ public class IndexModel(AppDbContext db, CurrentUser currentUser, RecognitionJob
         var query = all;
         if (!string.IsNullOrWhiteSpace(Search))
         {
-            var pattern = $"%{Search.Trim()}%";
+            // the rest of a recipient is shown to administrators only, so nobody else finds one by it
+            var (pattern, isAll) = ($"%{Search.Trim()}%", CanEdit);
             query = query.Where(r =>
                 EF.Functions.ILike(r.Name, pattern) ||
-                (r.OtherNames != null && EF.Functions.ILike(r.OtherNames, pattern)) ||
-                (r.Address != null && EF.Functions.ILike(r.Address, pattern)) ||
-                (r.Notes != null && EF.Functions.ILike(r.Notes, pattern)));
+                (isAll && r.OtherNames != null && EF.Functions.ILike(r.OtherNames, pattern)) ||
+                (isAll && r.Address != null && EF.Functions.ILike(r.Address, pattern)) ||
+                (isAll && r.Notes != null && EF.Functions.ILike(r.Notes, pattern)));
         }
 
         TotalCount = await query.CountAsync(ct);

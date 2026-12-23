@@ -103,7 +103,7 @@ right recipient on the wrong side: an invoice the company wrote itself, taken fo
 |---|---|---|---|---|---|
 | born digital | 99.9 % | 0.1 % | 0.0 % | 0.0 % | 0.80 | 2181 |
 | good scan | 98.5 % | 0.5 % | 1.1 % | 1.0 % | 0.75 | 1908 |
-| poor scan | 81.7 % | 4.9 % | 13.4 % | 2.5 % | 0.50 | 1911 |
+| poor scan | 81.1 % | 5.5 % | 13.4 % | 2.5 % | 0.48 | 1911 |
 | AddressLost (Text) | 90.2 % | 0.0 % | 9.8 % | - | 0.90 | 276 |
 | BodyMention (Text) | 96.5 % | 0.9 % | 2.6 % | - | 0.94 | 230 |
 | CareOf (Text) | 89.0 % | 5.7 % | 5.3 % | - | 0.72 | 228 |
@@ -112,7 +112,7 @@ right recipient on the wrong side: an invoice the company wrote itself, taken fo
 | InvoiceVsDelivery (Text) | 92.1 % | 5.7 % | 2.3 % | - | 0.75 | 265 |
 | LetterheadLost (Text) | 87.3 % | 0.5 % | 12.3 % | - | 0.86 | 204 |
 | Lookalike (Text) | 93.6 % | 0.0 % | 6.4 % | - | 0.94 | 202 |
-| Outgoing (Text) | 96.0 % | 3.6 % | 0.4 % | - | 0.85 | 446 |
+| Outgoing (Text) | 93.9 % | 5.6 % | 0.4 % | - | 0.77 | 446 |
 | PersonAtOtherCompany (LearnedOnly) | 0.0 % | 0.0 % | - | 7.4 % | -0.22 | 203 |
 | PersonSameStreet (Text) | 95.1 % | 0.4 % | 4.5 % | - | 0.94 | 972 |
 | SalutationOnly (None) | 0.0 % | 0.0 % | - | 0.0 % | 0.00 | 231 |
@@ -126,7 +126,7 @@ nothing. In every other letter the address field was handed over by its place on
 |---|---|---|---|---|---|
 | born digital | 99.8 % | 0.1 % | 0.1 % | 0.0 % | 0.80 | 2181 |
 | good scan | 98.4 % | 0.5 % | 1.1 % | 1.2 % | 0.75 | 1908 |
-| poor scan | 67.8 % | 9.3 % | 22.9 % | 2.9 % | 0.29 | 1911 |
+| poor scan | 67.6 % | 9.5 % | 22.9 % | 2.9 % | 0.28 | 1911 |
 
 ## The letters set by hand
 

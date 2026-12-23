@@ -32,19 +32,20 @@ public sealed class RecognitionJobs(AppDbContext db, DocumentProcessingQueue que
         => db.Documents.AsNoTracking().Where(d => d.UpdateState != UpdateState.Deleted && d.ReviewState == ReviewState.Pending
             && (d.OcrState == OcrState.Done || d.OcrState == OcrState.Failed));
 
-    /// <summary>The documents of the archive that have a text and no recipient.</summary>
+    /// <summary>The documents of the archive that have a text and no recipient, or one that was deleted.</summary>
     public IQueryable<Document> WithoutRecipient()
-        => db.Documents.Where(d => d.UpdateState != UpdateState.Deleted && d.ReviewState == ReviewState.Reviewed && d.RecipientId == null && d.OcrState == OcrState.Done);
+        => db.Documents.Where(d => d.UpdateState != UpdateState.Deleted && d.ReviewState == ReviewState.Reviewed && d.OcrState == OcrState.Done
+            && (d.RecipientId == null || d.Recipient!.UpdateState == UpdateState.Deleted));
 
     /// <summary>Queues the archive's documents without a recipient; returns how many.</summary>
     public async Task<int> QueueArchiveAsync(CancellationToken ct)
-        => Queue(await WithoutRecipient().AsNoTracking().Select(d => d.Id).ToListAsync(ct));
+        => Queue(await WithoutRecipient().AsNoTracking().Select(d => d.Id).ToListAsync(ct), isArchive: true);
 
-    private int Queue(List<long> ids)
+    private int Queue(List<long> ids, bool isArchive = false)
     {
         foreach (var id in ids)
         {
-            queue.EnqueueRecognition(id);
+            queue.EnqueueRecognition(id, isArchive);
         }
 
         return ids.Count;

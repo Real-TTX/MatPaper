@@ -235,7 +235,7 @@ public sealed class DocumentProcessingService : BackgroundService
                 return;
             }
 
-            if (await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(documentId, ct))
+            if (await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(documentId, ct, _queue.TakeArchive(documentId)))
             {
                 // What did not change was asked about before: after a restart the whole inbox comes by here.
                 scope.ServiceProvider.GetRequiredService<Ai.DocumentAiQueue>().Offer(documentId);

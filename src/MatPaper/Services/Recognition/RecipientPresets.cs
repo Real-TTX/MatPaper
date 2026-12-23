@@ -12,11 +12,18 @@ public sealed class RecipientPresets(AppDbContext db)
     /// <summary>
     /// Gives the tracked <paramref name="document"/> (its DocumentTags loaded) the presets of <paramref name="recipientId"/> and takes back those of any other
     /// recipient. Changes the document and <paramref name="notes"/>; the caller saves both. <paramref name="tagsOnly"/>: a document of the archive keeps its
-    /// project and its place.
+    /// project and its place. <paramref name="isGuess"/>: nobody is sure of the recipient yet, so the document goes into no project that shows it to somebody new.
     /// </summary>
-    public async Task ApplyAsync(Document document, long? recipientId, RecognitionNotes notes, long? actingUserId, CancellationToken ct, bool tagsOnly = false)
+    public async Task ApplyAsync(
+        Document document, long? recipientId, RecognitionNotes notes, long? actingUserId, CancellationToken ct, bool tagsOnly = false, bool isGuess = false)
     {
         TakeBack(document, recipientId, notes);
+        if (isGuess && document.ProjectId is long current && notes[RecognitionField.Project] is { Source: RecognitionSource.Preset, Confirmed: false }
+            && !await db.Projects.ThatKeepToThemselves(document).AnyAsync(p => p.Id == current, ct))
+        {
+            document.ProjectId = null;
+            notes.Remove(RecognitionField.Project);
+        }
 
         if (recipientId is not long id
             || await db.Recipients.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id && r.UpdateState != UpdateState.Deleted, ct) is not { } recipient)
@@ -45,7 +52,8 @@ public sealed class RecipientPresets(AppDbContext db)
 
         // A project shows the document to everybody it is shared with: only one the owner of the document may see.
         if (recipient.ProjectId is long projectId && document.ProjectId is null && notes.MaySet(RecognitionField.Project, isEmpty: true)
-            && await ProjectIsOpenToAsync(projectId, document.OwnerId, ct))
+            && await ProjectIsOpenToAsync(projectId, document.OwnerId, ct)
+            && (!isGuess || await db.Projects.ThatKeepToThemselves(document).AnyAsync(p => p.Id == projectId, ct)))
         {
             document.ProjectId = projectId;
             notes.Set(RecognitionField.Project, note);
@@ -68,7 +76,7 @@ public sealed class RecipientPresets(AppDbContext db)
         foreach (var link in document.DocumentTags.Where(t => IsPresetOfAnother(notes[RecognitionField.Tag(t.TagId)], recipientId)).ToList())
         {
             document.DocumentTags.Remove(link);
-            db.DocumentTags.Remove(link);
+            if (link.Id != 0) { db.DocumentTags.Remove(link); } // one that was only just put on is not in the database yet
             notes.Remove(RecognitionField.Tag(link.TagId));
         }
 

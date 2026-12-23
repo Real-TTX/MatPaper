@@ -130,6 +130,7 @@ public static partial class DocumentAiAdvisor
             Projects = When(RecognitionField.Project, catalog.Projects, MaxProjects),
             CurrentRecipient = catalog.Recipients.FirstOrDefault(r => r.Id == document.RecipientId),
             CurrentType = document.DocumentType?.Name,
+            GivesMoneyBack = document.GrossAmount < 0,
         };
     }
 
@@ -319,7 +320,7 @@ public static partial class DocumentAiAdvisor
             Type = type is null ? null : new TypeReading(type.Id, Note(null)),
             Date = question.Wanted.Contains(RecognitionField.Date) ? Date(answer, question.Text, today) : null,
             Title = question.Wanted.Contains(RecognitionField.Title) ? Title(answer) : null,
-            Amount = question.Wanted.Contains(RecognitionField.Amount) ? Amount(answer, question.Text, AmountSign(type?.Name ?? question.CurrentType)) : null,
+            Amount = question.Wanted.Contains(RecognitionField.Amount) ? Amount(answer, question.Text, AmountSign(type?.Name ?? question.CurrentType, question.GivesMoneyBack)) : null,
             ProjectId = Choice(answer.Text("project"), 'p', question.Projects)?.Id,
             TagIds = answer.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Array
                 ? tags.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.String).Select(t => Choice(t.GetString(), 'g', question.Tags)?.Id).OfType<long>().Distinct().Take(MaxTags).ToList()
@@ -511,8 +512,8 @@ public static partial class DocumentAiAdvisor
     private static readonly HashSet<string> CreditTypes = new(StringComparer.OrdinalIgnoreCase) { "Gutschrift", "Credit note" };
 
     /// <summary>1 when a document of this type (or of none) has a total, -1 for a credit note, 0 when an amount in it is just an amount.</summary>
-    private static int AmountSign(string? typeName)
-        => typeName is null || TypesWithTotal.Contains(typeName.Trim()) ? 1 : CreditTypes.Contains(typeName.Trim()) ? -1 : 0;
+    private static int AmountSign(string? typeName, bool givesMoneyBack = false)
+        => typeName is null || TypesWithTotal.Contains(typeName.Trim()) ? (givesMoneyBack ? -1 : 1) : CreditTypes.Contains(typeName.Trim()) ? -1 : 0;
 
     // ---- comparing ----------------------------------------------------------------------------------------------------------
 

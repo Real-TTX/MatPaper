@@ -340,6 +340,28 @@ public sealed class InboxPageTests(PaperFactory site) : IClassFixture<PaperFacto
     }
 
     [DbFact]
+    public async Task A_tag_the_chosen_recipient_brings_along_can_be_taken_off_at_once()
+    {
+        var s = await SeedAsync();
+        var admin = await SignInAsync(PaperFactory.AdminUser, PaperFactory.AdminPassword);
+
+        // the page put the tag in with the recipient, the person took it off again
+        var single = await DocAsync(s.Admin, "Ohne Schlagwort");
+        await FetchAsync(admin, "/Inbox?handler=Confirm", Row(single, "Ohne Schlagwort", ("RecipientId", s.Household)));
+
+        // changed in its row to one recipient, and the selection sets another
+        var selected = await DocAsync(s.Admin, "Mit der Auswahl");
+        var form = Row(selected, "Mit der Auswahl", ("RecipientId", s.Household), ("TagIds", s.Insurance)).ToDictionary(p => $"edits[0].{p.Key}", p => p.Value);
+        (form["selectedIds"], form["action"], form["BulkRecipientId"]) = ($"{selected}", "confirm", $"{s.Company}");
+        await FetchAsync(admin, "/Inbox?handler=Bulk", form);
+
+        var (one, other) = (await StateAsync(single), await StateAsync(selected));
+        Assert.Equal((ReviewState.Reviewed, s.Household, 0), (one.ReviewState, one.RecipientId, one.DocumentTags.Count));
+        Assert.Equal((ReviewState.Reviewed, s.Company), (other.ReviewState, other.RecipientId));
+        Assert.Equal([s.Invoices], other.DocumentTags.Select(t => t.TagId));
+    }
+
+    [DbFact]
     public async Task The_document_page_keeps_suggestions_until_the_document_is_taken_over()
     {
         var s = await SeedAsync();

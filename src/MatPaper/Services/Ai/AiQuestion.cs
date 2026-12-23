@@ -39,6 +39,9 @@ public sealed class AiQuestion
     /// <summary>The name of the type the document has at the moment.</summary>
     public string? CurrentType { get; init; }
 
+    /// <summary>The rules read an amount that is paid back (a credit note filed as an invoice for want of a type): the total keeps its minus.</summary>
+    public bool GivesMoneyBack { get; init; }
+
     /// <summary>What a name is compared with that the model writes instead of choosing one: not sent.</summary>
     public required AiCatalog Catalog { get; init; }
 }

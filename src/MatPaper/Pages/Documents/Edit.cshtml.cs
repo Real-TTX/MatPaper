@@ -112,7 +112,11 @@ public class EditModel : PageModel
     /// <summary>Who a document can be for, with their presets; without any the page says nothing about recipients.</summary>
     public List<RecipientChoice> Recipients { get; private set; } = new();
     public bool HasRecipients => Recipients.Count > 0;
-    public IEnumerable<SelectListItem> RecipientOptions => Recipients.Select(r => new SelectListItem(r.Name, r.Id.ToString()));
+    public IEnumerable<SelectListItem> RecipientOptions
+        => Recipients.Select(r => new SelectListItem(r.Name, r.Id.ToString())).Concat(_deletedRecipient is null ? [] : [_deletedRecipient]);
+
+    /// <summary>The recipient of the document when it was deleted since: the page still says whose it is.</summary>
+    private SelectListItem? _deletedRecipient;
 
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
@@ -1076,6 +1080,11 @@ public class EditModel : PageModel
             .ToListAsync();
 
         Recipients = await RecipientChoice.AllAsync(_db, HttpContext.RequestAborted);
+        if (Input.RecipientId is long recipientId && Recipients.All(r => r.Id != recipientId)
+            && await _db.Recipients.AsNoTracking().Where(r => r.Id == recipientId).Select(r => r.Name).FirstOrDefaultAsync() is { } deleted)
+        {
+            _deletedRecipient = new SelectListItem($"{deleted} ({_l["Deleted"].Value.ToLowerInvariant()})", recipientId.ToString());
+        }
 
         var correspondents = await _db.Correspondents
             .AsNoTracking()

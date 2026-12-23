@@ -73,8 +73,15 @@ public static partial class RecipientReader
     private static OwnSide? Party(List<OwnSide> sides, string? name, string? vatId, string? taxNumber, string? email, string? customerNumber, string? address, string? iban = null)
     {
         var known = sides.Where(s => s.HasMark(s.Profile.VatIds, vatId) || s.HasMark(s.Profile.TaxNumbers, taxNumber) || s.HasMark(s.Profile.Ibans, iban)
-            || s.HasMark(s.Profile.CustomerNumbers, customerNumber) || (email is not null && s.MailFit(email) > 0)).ToList();
+            || (email is not null && s.MailFit(email) > 0)).ToList();
         var named = NameForm.Of(name) is { } form ? sides.Where(s => s.IsCalled(form)).ToList() : [];
+
+        // two suppliers may have given the same customer number to two recipients: it decides nothing against the name
+        if (known.Count == 0)
+        {
+            known = sides.Where(s => s.HasMark(s.Profile.CustomerNumbers, customerNumber) && (named.Count == 0 || named.Contains(s))).ToList();
+        }
+
         if (known.Count > 1)
         {
             known = known.Intersect(named).ToList();
@@ -145,17 +152,23 @@ public static partial class RecipientReader
         var strangerSigns = VatId().Matches(letter.Text.Text)
             .Any(m => letter.ZoneAt(m.Index) == LetterZone.Foot && !sides.Any(s => s.HasMark(s.Profile.VatIds, m.Value)));
         var signs = strangerSigns ? [] : sides.Where(s => SignsAtTheFoot(letter, s, marks)).ToList();
+
+        // The letter is addressed to somebody else. Did an own side write it, or is it about it (the tax assessment of the company, sent to its tax adviser)?
+        bool Wrote(OwnSide side) => signs.Contains(side) || marks.Any(m => m.Side == side && m.Kind == ReasonKind.Iban && m.Direction == Direction.From)
+            || side.Find(letter.Text).Any(hit => hit.Fit != NameFit.Part && letter.IsLetterhead(hit));
+        var writers = address.IsStranger ? sides.Where(Wrote).ToList() : [];
         marks = marks.Select(m => m.Direction != Direction.Unknown ? m : m with
         {
             Direction = (address.Reading is null && signs.Contains(m.Side) && m.Zone != LetterZone.Body)
-                || (address.IsStranger && !(strangerSigns && m.Kind == ReasonKind.Vat && m.Zone == LetterZone.Body))
+                || (writers.Contains(m.Side) && !(strangerSigns && m.Kind == ReasonKind.Vat && m.Zone == LetterZone.Body))
                 || (address.Reading is { } to && to.RecipientId != m.Side.Id && m.Zone is LetterZone.Head or LetterZone.Foot)
                     ? Direction.From : Direction.To,
         }).ToList();
 
         if (marks.Where(m => m.Direction == Direction.To).ToList() is { Count: > 0 } toOwn)
         {
-            return To(toOwn, address);
+            var to = To(toOwn, address);
+            return to is not null && address.IsStranger && !(strangerSigns && to.Note.Kind == ReasonKind.Vat) ? to with { Note = to.Note with { Unsure = true } } : to;
         }
 
         // Only marks of the sender: a letter of an own side to somebody else, or to another own side
@@ -178,12 +191,14 @@ public static partial class RecipientReader
     }
 
     /// <summary>
-    /// The imprint is the recipient's own: its VAT id or tax number stands in the foot together with its name or its account. Who the letter is to need not be known for that (the
-    /// address field may be lost in a scan).
+    /// The imprint is the recipient's own: its VAT id stands in the foot together with its name or its account, or its tax number with its account (a tax
+    /// office prints the tax number beside the name, too). Who the letter is to need not be known for that: the address field may be lost in a scan.
     /// </summary>
     private static bool SignsAtTheFoot(LetterLayout letter, OwnSide side, List<Mark> marks)
-        => marks.Any(m => m.Side == side && m.IsIdentity && m.Zone == LetterZone.Foot && m.Direction != Direction.To)
-            && (marks.Any(m => m.Side == side && m.Kind == ReasonKind.Iban && m.Zone == LetterZone.Foot && m.Direction != Direction.To) || side.Find(letter.Text).Any(hit => letter.ZoneOf(hit) == LetterZone.Foot && hit.Fit != NameFit.Part));
+        => InFoot(marks, side).Any(m => m.IsIdentity) && (InFoot(marks, side).Any(m => m.Kind == ReasonKind.Iban)
+            || InFoot(marks, side).Any(m => m.Kind == ReasonKind.Vat) && side.Find(letter.Text).Any(hit => letter.ZoneOf(hit) == LetterZone.Foot && hit.Fit != NameFit.Part));
+
+    private static IEnumerable<Mark> InFoot(List<Mark> marks, OwnSide side) => marks.Where(m => m.Side == side && m.Zone == LetterZone.Foot && m.Direction != Direction.To);
 
     private static RecipientReading? To(List<Mark> marks, AddressResult address)
     {
@@ -359,7 +374,8 @@ public static partial class RecipientReader
                 Source = RecognitionSource.Text,
                 Kind = ReasonKind.Sender,
                 Value = Short(letter.Text.Slice(found[0].Hit.First, found[0].Hit.Last)),
-                Unsure = !address.IsStranger || address.IsGuess,
+                // "Versicherungsnehmer: Max Mustermann" in a letter to somebody of the family is no letterhead
+                Unsure = !address.IsStranger || address.IsGuess || !letter.IsLetterhead(found[0].Hit),
             })
             : null;
     }

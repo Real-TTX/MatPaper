@@ -23,6 +23,17 @@ public sealed class DateReaderTests
         Assert.Equal(letter.Date, DateReader.Read(letter.Input)?.Date.ToString("yyyy-MM-dd"));
     }
 
+    [Theory]
+    [InlineData("Invoice\nBill to: Firma A GmbH, Lindenweg 12, DE 50667 Köln\nInvoice date: 03/04/2026\nThe total amount is due", "2026-04-03", true)]
+    [InlineData("Invoice\nInvoice date: 03/04/2026\nPlease pay the total of $ 40.00", "2026-03-04", true)]
+    [InlineData("Invoice\nAustin, TX 78701\nInvoice date: 03/04/2026\nDue date: 03/18/2026\nPlease pay the total", "2026-03-04", false)]
+    [InlineData("Rechnung\nRechnungsdatum: 03/04/2026\nBitte zahlen Sie den Betrag", "2026-04-03", false)]
+    public void A_day_that_can_be_read_either_way_is_a_guess(string text, string expected, bool unsure)
+    {
+        var reading = DateReader.Read(Input(text))!;
+        Assert.Equal((expected, unsure), (reading.Date.ToString("yyyy-MM-dd"), reading.Note.Unsure));
+    }
+
     // the letters the first date of which is another one
     [Theory]
     [InlineData("Patient geb. 14.05.1992\nRechnung\nRechnungsdatum 03.07.2026", "2026-07-03")]

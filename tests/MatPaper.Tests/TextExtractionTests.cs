@@ -27,7 +27,7 @@ public sealed class TextExtractionTests
         Assert.Single(ocr.Pictures); // the scan; not the text pages, and not the empty back of the sheet
         Assert.Equal(300, ocr.Pictures[0].Dpi);
         Assert.InRange(ocr.Pictures[0].Width, 2470, 2490);
-        Assert.True(ocr.Pictures[0].Grey);
+        Assert.True(ocr.Pictures[0] is { Grey: true, DarkTopLeft: true }); // drawn, and the right way up
         Assert.Equal(4, read.PageCount);
         Assert.True(read.UsedOcr);
         Assert.Null(read.Error);

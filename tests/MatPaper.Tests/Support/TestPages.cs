@@ -12,8 +12,8 @@ namespace MatPaper.Tests.Support;
 /// <summary>A line of text on a page: where it starts and its baseline, in millimetres from the top left corner, and the size of its font.</summary>
 public sealed record TextAt(string Text, double Left, double Baseline, double Size = 11);
 
-/// <summary>A picture on a page, in millimetres from the top left corner.</summary>
-public sealed record PictureAt(double Left, double Top, double Width, double Height);
+/// <summary>A picture (a PNG; without one some picture) on a page, in millimetres from the top left corner.</summary>
+public sealed record PictureAt(double Left, double Top, double Width, double Height, byte[]? Png = null);
 
 /// <summary>Small PDFs, pictures and tesseract tables for the tests of the text recognition; everything in them is made up.</summary>
 public static class TestPages
@@ -38,7 +38,7 @@ public static class TestPages
                         page.AddText(text.Text, text.Size, new PdfPoint(text.Left * Point, (height - text.Baseline) * Point), font);
                         break;
                     case PictureAt at:
-                        page.AddPng(picture, new PdfRectangle(at.Left * Point, (height - at.Top - at.Height) * Point, (at.Left + at.Width) * Point, (height - at.Top) * Point));
+                        page.AddPng(at.Png ?? picture, new PdfRectangle(at.Left * Point, (height - at.Top - at.Height) * Point, (at.Left + at.Width) * Point, (height - at.Top) * Point));
                         break;
                 }
             }
@@ -136,7 +136,7 @@ public static class TestPages
     }
 
     /// <summary>Reads a file as the text recognition does, tesseract replaced by <paramref name="ocr"/>.</summary>
-    public static async Task<TextExtractionResult> ExtractAsync(byte[] content, string extension, FakeOcr? ocr = null)
+    public static async Task<TextExtractionResult> ExtractAsync(byte[] content, string extension, TesseractOcrRunner? ocr = null)
     {
         var path = Path.Combine(Path.GetTempPath(), "matpaper-test-" + Guid.NewGuid().ToString("N") + extension);
         await File.WriteAllBytesAsync(path, content);

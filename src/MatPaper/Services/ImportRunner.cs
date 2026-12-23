@@ -1037,6 +1037,10 @@ public sealed class ImportRunner
             {
                 log.AppendLine("Imported mail body as PDF: " + fileName);
             }
+            else if (result.IsTagged)
+            {
+                log.AppendLine("Skipped (duplicate, got the tags of the rule): " + fileName);
+            }
 
             return (result.Status == IngestStatus.Created, result.Status == IngestStatus.NoStorage ? MailOutcome.NotStored : MailOutcome.Done);
         }
@@ -1065,7 +1069,7 @@ public sealed class ImportRunner
                     log.AppendLine($"{skipped} (on the blocklist): {item.Label}");
                     break;
                 case IngestStatus.Duplicate:
-                    log.AppendLine($"{skipped} (duplicate): {item.Label}");
+                    log.AppendLine($"{skipped} (duplicate{(item.Result.IsTagged ? ", got the tags of the rule" : string.Empty)}): {item.Label}");
                     break;
                 case IngestStatus.NoStorage:
                     log.AppendLine($"{skipped} (no storage): {item.Label}");

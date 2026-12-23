@@ -49,7 +49,10 @@ public sealed class IngestResult
     public static IngestResult Created(long documentId, ArchiveNumber? archiveNumber = null, ArchiveNumber? refusedNumber = null)
         => new(IngestStatus.Created, documentId, archiveNumber, refusedNumber);
 
-    public static IngestResult Duplicate(long existingDocumentId) => new(IngestStatus.Duplicate, existingDocumentId);
+    /// <summary>An import rule found a document that is here already, and gave it tags of the rule it did not have.</summary>
+    public bool IsTagged { get; private init; }
+
+    public static IngestResult Duplicate(long existingDocumentId, bool isTagged = false) => new(IngestStatus.Duplicate, existingDocumentId) { IsTagged = isTagged };
 
     public static IngestResult NoStorage() => new(IngestStatus.NoStorage, 0);
 
@@ -167,13 +170,16 @@ public sealed class DocumentIngestService(
             .Where(d => (d.UpdateState != UpdateState.Deleted || (automated && d.RelativePath != ""))
                 && d.ContentHash == contentHash
                 && (d.OwnerId == actingUserId || d.IsCommon))
-            .Select(d => new { d.Id })
+            .OrderBy(d => d.UpdateState == UpdateState.Deleted).ThenBy(d => d.Id)
+            .Select(d => new { d.Id, IsDeleted = d.UpdateState == UpdateState.Deleted })
             .FirstOrDefaultAsync(ct)
             .ConfigureAwait(false);
 
         if (existing is not null)
         {
-            return IngestResult.Duplicate(existing.Id);
+            // the tags of a rule are for every document it finds: also for one that came before the rule had them, or another way
+            var isTagged = importTaskId is not null && !existing.IsDeleted && await AddTagsOfRuleAsync(existing.Id, tagIds, actingUserId, ct).ConfigureAwait(false);
+            return IngestResult.Duplicate(existing.Id, isTagged);
         }
 
         // The number on the paper is the number of one document: when another one has it, this one is filed
@@ -391,6 +397,51 @@ public sealed class DocumentIngestService(
         queue.Enqueue(document.Id);
 
         return IngestResult.Created(document.Id, document.GetArchiveNumber(), refusedNumber);
+    }
+
+    /// <summary>
+    /// Gives a document the tags of the import rule that found it again; one a person took off stays off. True when it got any. The row is locked and only its
+    /// notes are written: the recognition may be at work on the same document.
+    /// </summary>
+    private async Task<bool> AddTagsOfRuleAsync(long documentId, IReadOnlyCollection<long> tagIds, long? actingUserId, CancellationToken ct)
+    {
+        if (tagIds.Count == 0)
+        {
+            return false;
+        }
+
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false))
+        {
+            await db.Database.ExecuteSqlAsync($"""SELECT 1 FROM "Document" WHERE "Id" = {documentId} FOR UPDATE""", ct).ConfigureAwait(false);
+            var found = await db.Documents.AsNoTracking().Where(d => d.Id == documentId)
+                .Select(d => new { d.Recognition, TagIds = d.DocumentTags.Select(t => t.TagId).ToList() }).FirstAsync(ct).ConfigureAwait(false);
+            var notes = RecognitionNotes.Parse(found.Recognition);
+            var missing = tagIds.Distinct().Where(t => !found.TagIds.Contains(t) && !notes.IsTagRefused(t, isOnDocument: false)).ToList();
+            if (missing.Count == 0)
+            {
+                return false;
+            }
+
+            var now = DateTime.UtcNow;
+            var links = missing.Select(t => new DocumentTag
+            {
+                DocumentId = documentId, TagId = t, CreateDate = now, CreateUserId = actingUserId, UpdateDate = now, UpdateUserId = actingUserId,
+            }).ToList();
+            foreach (var link in links)
+            {
+                db.DocumentTags.Add(link);
+                notes.Set(RecognitionField.Tag(link.TagId), new RecognitionNote { Source = RecognitionSource.Import, Kind = ReasonKind.Rule });
+            }
+
+            await db.SaveChangesAsync(ct).ConfigureAwait(false);
+            var recognition = notes.ToJson();
+            await db.Documents.Where(d => d.Id == documentId)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Recognition, recognition).SetProperty(d => d.UpdateDate, now), ct).ConfigureAwait(false);
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        await sidecars.WriteAsync(await db.Documents.AsNoTracking().FirstAsync(d => d.Id == documentId, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>What came with the document (chosen at the upload, preset by the import rule, in the metadata file) is no guess: the recognition leaves it alone.</summary>

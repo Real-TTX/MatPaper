@@ -339,7 +339,8 @@ server only for newer messages; POP3 tasks remember the UIDLs they handled; fold
 remember path, size and modification time of the files they handled. If the server renumbers a
 folder, or the task's folder, filters or period change, the task starts over. "Start over" on
 the task does the same by hand. The content hash stays the safety net: a file that already
-exists is never filed twice.
+exists is never filed twice. It gets the tags of the task, though: give a task a tag later, start
+it over, and the documents it still finds have the tag (one a person took off stays off).
 
 Under *Period* a task can be limited to the last N days or to items from a given date on — for
 IMAP the server does that filtering, so an old mailbox is not fetched at all. The preview in

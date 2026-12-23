@@ -138,6 +138,66 @@ public sealed class MailImportTests(PaperFactory site) : IClassFixture<PaperFact
     }
 
     [DbFact]
+    public async Task A_tag_the_rule_got_later_reaches_the_documents_it_finds_again()
+    {
+        var own = await AddAsync(new Tag { Name = "eigenes", UpdateState = UpdateState.Created });
+        var tag = await AddAsync(new Tag { Name = "Buchhaltung", UpdateState = UpdateState.Created });
+        var rule = await RuleAsync(ImportTaskType.Imap, new MailImportSettings { ImportBodyAsPdf = true });
+        var mail = Mail("Rechnung 4713", "<p>Guten Tag, anbei die Rechnung 4713.</p>", Part("application/pdf", Pdf("Rechnung 4713"), "4713.pdf"));
+        Assert.Equal((2, MailOutcome.Done), Short(await ImportAsync(rule, mail)));
+        await AddAsync(new DocumentTag { DocumentId = (await DocumentsAsync(rule))[0].Id, TagId = own });
+
+        rule.SettingsJson = TaskSettingsJson.Write(new MailImportSettings { ImportBodyAsPdf = true, TagIds = [tag] });
+        var (created, outcome, log) = await ImportAsync(rule, mail);
+        Assert.Equal((0, MailOutcome.Done), (created, outcome));
+        Assert.Equal(2, log.Split("got the tags of the rule").Length - 1);
+        var documents = await DocumentsAsync(rule);
+        Assert.Equal([own, tag], documents[0].DocumentTags.Select(t => t.TagId).Order());
+        Assert.Equal([tag], documents[1].DocumentTags.Select(t => t.TagId));
+        Assert.All(documents, d => Assert.Equal(RecognitionSource.Import, RecognitionNotes.Of(d)[RecognitionField.Tag(tag)]?.Source));
+
+        // a person takes it off again, and throws the other one away
+        using (var scope = site.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var refused = new RecognitionNotes();
+            refused.Set(RecognitionField.Tag(tag), RecognitionNote.ByUser);
+            var json = refused.ToJson();
+            await db.Documents.Where(d => d.Id == documents[0].Id).ExecuteUpdateAsync(d => d.SetProperty(x => x.Recognition, json));
+            await db.Documents.Where(d => d.Id == documents[1].Id).ExecuteUpdateAsync(d => d.SetProperty(x => x.UpdateState, UpdateState.Deleted));
+            await db.DocumentTags.Where(t => t.TagId == tag).ExecuteDeleteAsync();
+        }
+
+        (created, outcome, log) = await ImportAsync(rule, mail);
+        Assert.Equal((0, MailOutcome.Done), (created, outcome));
+        Assert.DoesNotContain("got the tags", log);
+        Assert.Equal([own], (await DocumentsAsync(rule)).SelectMany(d => d.DocumentTags).Select(t => t.TagId));
+    }
+
+    [DbFact]
+    public async Task A_folder_gives_the_tags_of_its_rule_to_a_file_that_was_uploaded_before()
+    {
+        var tag = await AddAsync(new Tag { Name = "NAS", UpdateState = UpdateState.Created });
+        var folder = Directory.CreateDirectory(Path.Combine(site.DataFolder, "eingang-" + Guid.NewGuid().ToString("N")[..6])).FullName;
+        var file = Pdf("Vertrag " + Guid.NewGuid().ToString("N"));
+        await File.WriteAllBytesAsync(Path.Combine(folder, "vertrag.pdf"), file);
+        var rule = await RuleAsync(ImportTaskType.Filesystem, new FilesystemImportSettings { SourcePath = folder, TagIds = [tag] });
+
+        using var scope = site.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var runner = services.GetRequiredService<ImportRunner>();
+        var owner = (await runner.ResolveTargetAsync(rule, CancellationToken.None)).OwnerId;
+        var uploaded = await services.GetRequiredService<DocumentIngestService>()
+            .IngestAsync(new MemoryStream(file), "scan.pdf", null, null, null, null, [], owner, CancellationToken.None);
+        Assert.Equal(IngestStatus.Created, uploaded.Status);
+
+        var report = await runner.RunAsync(rule, CancellationToken.None);
+        Assert.True(report.Success, report.Log);
+        Assert.Empty(await DocumentsAsync(rule));
+        Assert.Equal([tag], await services.GetRequiredService<AppDbContext>().DocumentTags.Where(t => t.DocumentId == uploaded.DocumentId).Select(t => t.TagId).ToListAsync());
+    }
+
+    [DbFact]
     public async Task Files_inside_the_text_and_in_attached_mails_are_found_and_the_pictures_of_the_text_are_not()
     {
         var rule = await RuleAsync(ImportTaskType.Imap, new MailImportSettings());

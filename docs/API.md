@@ -24,7 +24,7 @@ Authorization: Bearer mp_…
 
 ```json
 { "id": 2, "username": "alice", "displayName": "Alice", "role": "User", "isAdmin": false, "canWrite": false, "keyName": "MatBill",
-  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail", "number-ranges"],
+  "features": ["filing", "delete", "thumbnail", "inbox", "block", "trash", "names", "share", "upload-filing", "web-view", "mail", "number-ranges", "recipients", "reasons"],
   "archiveNumbers": { "enabled": true, "format": "ASN 00000", "prefix": "ASN", "digits": 5,
     "ranges": [ { "prefix": "ASN", "name": "", "digits": 5, "format": "ASN 00000" }, { "prefix": "RE", "name": "Rechnungen", "digits": 4, "format": "RE 0000" } ] } }
 ```
@@ -49,6 +49,8 @@ it asks; a client switches a function on only when its flag is there:
 | `share` | the public links of a document: `GET`/`POST /documents/{id}/share-links`, `DELETE /share-links/{id}` |
 | `upload-filing` | `title`, `storageLocation`, `isCommon` and `createNames` of an upload |
 | `number-ranges` | archive numbers count in number ranges: `archiveNumbers.ranges`, `archiveNumberPrefix` of a document, a change, a suggestion and `GET /archive-numbers/next` |
+| `recipients` | for whom a document is: `recipient` of a document, the filter, a change, an upload, a suggestion, import rules and groups and export tasks, and `GET`, `POST`, `PATCH`, `DELETE /recipients` (section "Recipients") |
+| `reasons` | `reasons` of `GET /documents/{id}/suggestions`: what every field was recognised by |
 
 - Only the header `Authorization: Bearer mp_…` counts. The cookie of a signed-in browser does **not** open the API (its endpoints take
   no anti-forgery token, so a page elsewhere must not be able to call them in someone's name).
@@ -123,6 +125,7 @@ GET /api/v1/documents?view=web&tag=Finanzamt&type=Rechnung&from=2025-01-01&to=20
       "added": "2025-03-16T08:12:44Z",
       "modified": "2025-03-17T19:02:10Z",
       "correspondent": { "id": 7, "name": "Stadtwerke" },
+      "recipient": { "id": 2, "name": "Firma A GmbH" },
       "documentType": { "id": 1, "name": "Rechnung" },
       "project": null,
       "tags": [ { "id": 3, "name": "Finanzamt", "color": "#c0392b" } ],
@@ -172,6 +175,7 @@ The same for `GET /documents`, `/documents/totals`, `/documents/export` and `/do
 | `view` | `web`: the lists as the browser shows them (below) – **what new clients send**; `api` (default, for older programs): everything the person may see |
 | `q` | full-text search over text and title (German stemming); a number is also looked up as an archive number (`17` in every number range, `RE 17` in this one) |
 | `correspondent` | by **name or id** (exact, case does not matter; a name wins, so a tag "2026" is the tag of that name); repeat it for several (commas separate too, unless the whole value is a name such as "Müller, Hans"); `none` = without one |
+| `recipient` | for whom the document is, by id or name, as `correspondent`; `none` = without one |
 | `type` | document type by id or name (`Rechnung`, `Angebot`) |
 | `tag` | tag by id or name; with `tagMatch=all` every tag must be there, else (`any`) one is enough |
 | `project` | project by id or name (only the projects the person may see) |
@@ -253,18 +257,18 @@ currency is a three-letter code (`EUR`).
 | `GET /documents/export?…&format=zip` | the documents of a filter as a ZIP: the files (named `2025-03-14 Stadtwerke - Stromabrechnung.pdf`), the e-invoice XMLs and `Overview.csv`; at most 2000 documents |
 | `GET /documents/export?…&format=csv` | the table alone |
 | `GET /documents/removed?since=…` | the ids that left the view of a filter (above) |
-| `PATCH /documents/{id}` | change title, date, correspondent, type, project, archive number, review, amounts, invoice number, due date, tags (a key that may write) |
+| `PATCH /documents/{id}` | change title, date, correspondent, recipient, type, project, archive number, review, amounts, invoice number, due date, tags (a key that may write) |
 | `DELETE /documents/{id}` | delete it into the bin as the browser does (its owner or an administrator, a key that may write); `?block=true` blocks its content first; `204` |
 | `POST /documents/{id}/restore` | take it out of the bin |
 | `POST /documents` | add a document (a key that may write) |
 | `POST /documents/{id}/analyze` | analyse it again ("Reanalyze") |
 | `POST /documents/{id}/process` | start the text recognition of a found file ("Analyze" of the inbox) |
-| `GET /documents/{id}/suggestions` | what its text suggests for the correspondent and the archive number |
+| `GET /documents/{id}/suggestions` | what its text suggests for the correspondent and the archive number, its recipient and what its fields were recognised by |
 | `GET /storage-locations` | where a document can be filed |
 | `GET`, `POST /documents/{id}/share-links`, `DELETE /share-links/{id}` | its public links |
 | `GET /blocklist`, `DELETE /blocklist/{id}` | the blocklist (administrators) |
 | `GET /archive-numbers/next` | the next free archive number |
-| `GET`, `POST /correspondents`, `/tags`, `/document-types`, `/projects`; `PATCH`, `DELETE …/{id}` | the names with all their fields |
+| `GET`, `POST /correspondents`, `/recipients`, `/tags`, `/document-types`, `/projects`; `PATCH`, `DELETE …/{id}` | the names with all their fields |
 
 ### Sums
 
@@ -304,7 +308,7 @@ The filing of a document changes the same way (`features` has `filing`):
 PATCH /api/v1/documents/412
 Content-Type: application/json
 
-{ "title": "Stromabrechnung 2025", "date": "2025-03-14", "correspondent": "Stadtwerke", "type": "Rechnung", "project": null,
+{ "title": "Stromabrechnung 2025", "date": "2025-03-14", "correspondent": "Stadtwerke", "recipient": "Firma A GmbH", "type": "Rechnung", "project": null,
   "archiveSerialNumber": 117, "review": "reviewed", "storageLocation": 1, "filingMode": "keep", "createNames": true }
 ```
 
@@ -313,6 +317,7 @@ Content-Type: application/json
 | `title` | not empty |
 | `date` | `yyyy-MM-dd`; `null` or `""` removes it (the day it was added counts then) |
 | `correspondent` | by name or id; `null` or `""` removes it; an unknown name is a `400` unless `createNames: true` makes it |
+| `recipient` | by name or id; `null` or `""` removes it; an unknown name is a `400`, also with `createNames` (administrators make recipients, section "Recipients"). In the inbox the presets follow it (below) |
 | `type` | by name or id; `null` or `""` removes it; an unknown name is a `400` – with `createNames: true` an administrator makes it, anybody else gets a `403` (document types are the administrators', System → Document types) |
 | `project` | by name or id, one the person may see; never made; `null` removes it |
 | `archiveSerialNumber` | a whole number from 1, `null` removes it; a number another document has in the same number range is a `409` |
@@ -322,9 +327,18 @@ Content-Type: application/json
 | `filingMode` | with `review: reviewed`, for a file a storage search found: `keep` (default, it stays where it lies) or `refile` (it moves where the template of its location puts it); without `review: reviewed` a `400` |
 | `createNames` | make the correspondents, tags and (administrators) types that do not exist; projects never |
 
-A field that is not sent stays as it is (`null` is a value here). When title, date, correspondent, type or archive number change, a filed file
+A field that is not sent stays as it is (`null` is a value here). When title, date, correspondent, recipient, type or archive number change, a filed file
 moves where the template of its storage location now puts it – exactly as a change in the browser does; a file MatPaper found where it lay keeps
 its place.
+
+**What a person decided stays.** A value the request changes is the person's from then on: the recognition does not touch it again, also not when it
+was emptied. A value sent as it is stays a suggestion until the document is confirmed. `review: reviewed` confirms every recognised value; the
+recipient only when the same request names it, so a client that does not show recipients confirms none.
+
+**Presets of the recipient.** While a document waits in the inbox, another `recipient` gives it the tags, the project and the storage location set up
+for that recipient, each only where the document has nothing, and takes back what the recipient before had brought. What a person chose stays, and so
+does what the same request says about tags, `project` or `storageLocation` (`"project": null`: no project, whatever the preset). In the archive a
+change of the recipient changes nothing else.
 
 ## The inbox (`features`: `inbox`)
 
@@ -374,7 +388,15 @@ GET /api/v1/documents/412/suggestions
 ```
 
 ```json
-{ "correspondents": ["Muster Energie GmbH"], "existingCorrespondent": { "id": 7, "name": "Stadtwerke Köln" }, "archiveSerialNumber": 117, "archiveNumberPrefix": "ASN" }
+{ "correspondents": ["Muster Energie GmbH"], "existingCorrespondent": { "id": 7, "name": "Stadtwerke Köln" }, "archiveSerialNumber": 117, "archiveNumberPrefix": "ASN",
+  "recipient": { "id": 2, "name": "Firma A GmbH" },
+  "reasons": [
+    { "field": "recipient", "source": "marks", "kind": "vat", "value": "DE123456789", "unsure": false, "confirmed": false,
+      "count": null, "percent": null, "identifiers": null, "similarDocument": null, "recipient": null },
+    { "field": "type", "source": "learned", "kind": "similar", "value": null, "unsure": true, "confirmed": false,
+      "count": 4, "percent": 82, "identifiers": ["iban"], "similarDocument": { "id": 398, "name": "Stromabrechnung 2024" }, "recipient": null },
+    { "field": "tag:3", "source": "preset", "kind": null, "value": null, "unsure": false, "confirmed": false,
+      "count": null, "percent": null, "identifiers": null, "similarDocument": null, "recipient": { "id": 2, "name": "Firma A GmbH" } } ] }
 ```
 
 What the picker of the browser suggests, nothing is saved: `correspondents` are names for a correspondent that does not exist yet (from the
@@ -382,6 +404,20 @@ letterhead, the return address, a web or mail domain); `existingCorrespondent` i
 and punctuation aside), else `null`. `archiveSerialNumber` is the number on a label on the first page, read from the file like "Read number" of the
 document page – only while archive numbers are on, for a PDF or an image, and for a person who may edit the document; else (or when the file
 cannot be read or has no label) `null`. Any key of a person who sees the document.
+
+`recipient` is for whom the document is, as far as it is known, and `reasons` says what its fields were recognised by. Both were found after the text
+recognition and are only read here. A field without an entry has nothing to explain (an older document, a value nobody recognised).
+
+| Field of a reason | Meaning |
+|---|---|
+| `field` | `recipient`, `correspondent`, `type`, `date`, `title`, `amount`, `number` (the invoice number), `due`, `project`, `location` or `tag:3` (the tag with that id) |
+| `source` | `user` (a person), `import` (the import rule or the metadata file), `einvoice`, `marks` (what was entered for a recipient or a correspondent), `text`, `learned` (from confirmed documents), `ai` (MatAi), `preset` (of the recipient) |
+| `kind` | what it was recognised by, or `null`: `vat`, `tax`, `iban`, `customer`, `mail`, `address`, `name`, `buyer`, `seller`, `sender` (a letter the recipient wrote itself), `rule`, `keyword`, `label`, `position`, `file`, `similar`, `habit`, `ai`. New kinds may come: show an unknown one by its `source` |
+| `value` | the piece of the document it was recognised by |
+| `unsure` | a guess worth a second look |
+| `confirmed` | a person saw it and left it as it is |
+| `count`, `percent`, `identifiers`, `similarDocument` | `learned`: how many documents speak for it, how alike the most alike one is (0 to 100), which identifiers both have (`iban`, `vat`, `tax`, `web`, `ref`, `mail`), and that document; `null` when the person may not see it |
+| `recipient` | `preset`: whose preset it is |
 
 ## Deleting, blocking and the bin (`features`: `block`, `trash`)
 
@@ -423,6 +459,7 @@ curl -H "Authorization: Bearer mp_…" -F file=@scan0001.pdf -F title="Kaufvertr
 | Field | Meaning |
 |---|---|
 | `correspondent`, `type`, `project` | by id or name (a project the person may see) |
+| `recipient` | for whom the document is, by id or name; an unknown name is a `400`, also with `createNames` |
 | `tag` | by id or name, repeatable |
 | `title` | the title of the new document (only when the file gives exactly one, as in the browser) |
 | `storageLocation` | the id of the location it is meant for: confirming files it there (an unknown id is a `400`) |
@@ -476,6 +513,37 @@ for projects per owner. **A rename keeps the documents**: they point at the entr
 The rules are the pages': correspondents and tags are anybody's; **document types are the administrators'** (`403` for everybody else); a project
 is made for the person, and only its owner or an administrator changes or deletes it (`403`; a project the person does not see is a `404`).
 Deleting is the soft delete of the pages: documents keep the id of a deleted entry.
+
+## Recipients (`features`: `recipients`)
+
+A recipient is one of the companies or persons of this archive: **for whom** a document is. The correspondent is the other side (who wrote it, or whom
+it was written to).
+
+```http
+GET /api/v1/recipients
+```
+
+```json
+[ { "id": 2, "name": "Firma A GmbH", "kind": "company", "documentCount": 214, "otherNames": ["Firma A"], "address": "Hauptstraße 1\n50667 Köln",
+    "vatIds": ["DE123456789"], "taxNumbers": [], "ibans": ["DE02120300000000202051"], "customerNumbers": [], "emails": ["@firma-a.example"], "notes": null,
+    "tags": [ { "id": 3, "name": "Firma A", "color": "#c0392b" } ], "project": null, "storageLocation": { "id": 1, "name": "NAS Archiv" } } ]
+```
+
+Everybody gets `id`, `name`, `kind` (`company` or `person`) and `documentCount`. What a recipient is recognised by, its notes and its presets
+(`tags`, `project`, `storageLocation`) are the administrators'; for everybody else they are `null`.
+
+```http
+POST /api/v1/recipients
+Content-Type: application/json
+
+{ "name": "Familie Mustermann", "kind": "person", "otherNames": ["Max Mustermann", "Erika Mustermann"], "address": "Hauptstraße 1\n50667 Köln",
+  "emails": ["max@example.com"], "tagIds": [5], "projectId": 4, "storageLocationId": 1 }
+```
+
+`POST` (`201`), `PATCH /recipients/{id}` and `DELETE /recipients/{id}` (`204`) are the administrators' (`403` for everybody else) and take a key that
+may write. A field that is not sent (or `null`) stays as it is; a list that is sent replaces the one before, `[]`, `""` and the id `0` remove.
+`emails` takes whole addresses and domains (`@firma-a.example`). The name is required (`400`) and unique; a VAT ID, tax number, IBAN or mail address
+belongs to one recipient only (`409` at its field); an unknown `kind` or preset id is a `400`. Deleting keeps the documents.
 
 ## Public links (`features`: `share`)
 
@@ -633,8 +701,8 @@ All under `/api/v1/tasks`.
 | `POST /storage-locations/{id}/scan` | "Search now" of a storage location (`202`; `409` while a search runs) |
 | `GET /users` | the active users, for the owner fields |
 
-The correspondents, document types, tags and projects for the forms come from `GET /api/v1/correspondents`, `/document-types`, `/tags`
-and `/projects` (above).
+The correspondents, recipients, document types, tags and projects for the forms come from `GET /api/v1/correspondents`, `/recipients`,
+`/document-types`, `/tags` and `/projects` (above).
 
 ### Import rules
 
@@ -657,6 +725,7 @@ GET /api/v1/tasks/imports/12
   "hasSyncState": true,
   "documentCount": 214,
   "storageLocation": { "id": 1, "name": "Archiv" },
+  "recipient": { "id": 2, "name": "Firma A GmbH" },
   "correspondent": null,
   "documentType": { "id": 1, "name": "Rechnung" },
   "project": null,
@@ -696,7 +765,7 @@ storage location, owner or project comes from the group, and a group with a sour
 | `lastRun` | the latest run (`state`: `running`, `success`, `failed`, `cancelled`), `null` before the first |
 | `hasSyncState` | it remembers where it stopped (an IMAP position or the handled files/messages); `reset` forgets it |
 | `storageLocation` | `null` = the default location; in a group the group's target counts and the rule's `storageLocationId`, `ownerUserId`, `isCommon`, `skipInbox` are cleared on save |
-| `correspondent`, `documentType`, `project`, `tags` | given to every imported document |
+| `recipient`, `correspondent`, `documentType`, `project`, `tags` | given to every imported document (without `recipient` it is recognised) |
 | `owner` | whose inbox the documents land in; `null` = whoever created the rule |
 | `skipInbox` | file straight into the archive (needs a storage location) |
 | `isCommon` | put the documents into the common area |
@@ -714,7 +783,7 @@ Content-Type: application/json
 
 {
   "name": "Rechnungen Postfach", "type": "imap", "enabled": true, "cron": "*/15 * * * *",
-  "groupId": null, "storageLocationId": 1, "correspondentId": null, "documentTypeId": 1, "projectId": null, "tagIds": [3], "ownerUserId": 2,
+  "groupId": null, "storageLocationId": 1, "recipientId": 2, "correspondentId": null, "documentTypeId": 1, "projectId": null, "tagIds": [3], "ownerUserId": 2,
   "skipInbox": false, "isCommon": false, "lookbackMode": "days", "lookbackDays": 30, "lookbackDate": null, "maxPerRun": 0,
   "mail": {
     "connectionId": null, "host": "imap.example.com", "port": 993, "useSsl": true, "username": "anna@example.com", "password": "app-password",
@@ -823,7 +892,7 @@ GET /api/v1/tasks/imports/12/documents?limit=10
 ### Import groups
 
 A group shares a target and a schedule among several rules and runs them in order (the top one first gets its mail before a catch-all
-rule sees it). What a rule leaves empty (storage location, owner, project) it takes from the group; `isCommon`, `skipInbox` and the tags of the
+rule sees it). What a rule leaves empty (storage location, owner, recipient, project) it takes from the group; `isCommon`, `skipInbox` and the tags of the
 group apply on top. A group may also fix the **source** (one mailbox, share or folder for all its rules).
 
 ```http
@@ -837,7 +906,7 @@ GET /api/v1/tasks/import-groups/3
   "nextRun": "2026-12-06T10:00:00Z",
   "source": { "type": "imap", "connection": { "id": 4, "name": "Postfach Anna" }, "share": null, "path": "INBOX" },
   "storageLocation": { "id": 1, "name": "Archiv" }, "owner": { "id": 2, "name": "Anna Beispiel" },
-  "isCommon": false, "skipInbox": false, "project": null, "tags": [ { "id": 3, "name": "Finanzamt" } ],
+  "isCommon": false, "skipInbox": false, "recipient": { "id": 2, "name": "Firma A GmbH" }, "project": null, "tags": [ { "id": 3, "name": "Finanzamt" } ],
   "rules": [
     { "id": 12, "name": "Stadtwerke", "type": "imap", "enabled": true, "priority": 0, "lastRun": null },
     { "id": 13, "name": "Alles mit Rechnung", "type": "imap", "enabled": true, "priority": 1, "lastRun": null }
@@ -854,7 +923,7 @@ Content-Type: application/json
 
 { "name": "Postfach Anna", "enabled": true, "cron": "*/15 * * * *",
   "source": { "type": "imap", "connectionId": 4, "share": null, "path": "INBOX" },
-  "storageLocationId": 1, "ownerUserId": 2, "isCommon": false, "skipInbox": false, "projectId": null, "tagIds": [3] }
+  "storageLocationId": 1, "ownerUserId": 2, "isCommon": false, "skipInbox": false, "recipientId": 2, "projectId": null, "tagIds": [3] }
 ```
 
 `"source": null` takes the source away again. Checks: `name` "Name is required." / "A group with that name already exists."; `cron` "The schedule is
@@ -885,7 +954,7 @@ GET /api/v1/tasks/exports/7
   "nextRun": "2026-12-07T02:00:00Z",
   "backup": null,
   "export": {
-    "tags": [ { "id": 3, "name": "Finanzamt" } ], "correspondent": null, "documentType": { "id": 1, "name": "Rechnung" }, "project": null,
+    "tags": [ { "id": 3, "name": "Finanzamt" } ], "recipient": null, "correspondent": null, "documentType": { "id": 1, "name": "Rechnung" }, "project": null,
     "owner": null, "sourceLocation": null, "sourceFolder": null, "targetLocation": { "id": 2, "name": "Steuerberater" },
     "pathTemplate": "{Year}/{Correspondent}/{Title}{Ext}"
   }
@@ -900,7 +969,7 @@ POST /api/v1/tasks/exports
 Content-Type: application/json
 
 { "name": "Steuer-Kopie", "type": "export", "enabled": true, "cron": "0 3 * * *",
-  "export": { "tagIds": [3], "correspondentId": null, "documentTypeId": 1, "projectId": null, "ownerUserId": null,
+  "export": { "tagIds": [3], "recipientId": null, "correspondentId": null, "documentTypeId": 1, "projectId": null, "ownerUserId": null,
               "sourceLocationId": null, "sourceFolder": null, "targetLocationId": 2, "pathTemplate": "{Year}/{Correspondent}/{Title}{Ext}" } }
 ```
 

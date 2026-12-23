@@ -52,6 +52,7 @@ public class EditModel : PageModel
     public List<SelectListItem> LocationOptions { get; private set; } = new();
     public List<SelectListItem> UserOptions { get; private set; } = new();
     public List<SelectListItem> ProjectOptions { get; private set; } = new();
+    public List<SelectListItem> RecipientOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> TagOptions { get; private set; } = new();
@@ -65,6 +66,7 @@ public class EditModel : PageModel
         LocationOptions = Items((await _db.StorageLocations.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
         UserOptions = Items((await _db.Users.AsNoTracking().Where(u => u.IsActive).OrderBy(u => u.DisplayName).Select(u => new { u.Id, u.DisplayName, u.Username }).ToListAsync()).Select(u => (u.Id, string.IsNullOrWhiteSpace(u.DisplayName) ? u.Username : u.DisplayName)));
         ProjectOptions = Items((await _db.Projects.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
+        RecipientOptions = Items((await _db.Recipients.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
         CorrespondentOptions = Items((await _db.Correspondents.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
         DocumentTypeOptions = Items((await _db.DocumentTypes.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));
         TagOptions = Items((await _db.Tags.AsNoTracking().Where(x => x.UpdateState != UpdateState.Deleted).OrderBy(x => x.Name).Select(x => new { x.Id, x.Name }).ToListAsync()).Select(x => (x.Id, x.Name)));

@@ -6,7 +6,7 @@ namespace MatPaper.Services;
 
 /// <summary>
 /// Works out what a rule in a group really uses: its own settings, completed by the group's target.
-/// An empty storage location, owner or project comes from the group; "common area", "skip inbox" and
+/// An empty storage location, owner, recipient or project comes from the group; "common area", "skip inbox" and
 /// the tags of the group are added to the rule's own. The result is a detached copy - the stored rule is
 /// never changed by a run.
 /// </summary>
@@ -79,6 +79,7 @@ public static class ImportGroupDefaults
 
         InheritId(settings, "StorageLocationId", group.StorageLocationId);
         InheritId(settings, "OwnerUserId", group.OwnerUserId);
+        InheritId(settings, "RecipientId", group.RecipientId);
         InheritId(settings, "ProjectId", group.ProjectId);
         if (group.IsCommon) { settings["IsCommon"] = true; }
         if (group.SkipInbox) { settings["SkipInbox"] = true; }

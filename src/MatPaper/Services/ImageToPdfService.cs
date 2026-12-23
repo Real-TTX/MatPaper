@@ -6,11 +6,17 @@ namespace MatPaper.Services;
 
 /// <summary>
 /// Builds a single PDF from a set of images (e.g. camera scans), placing one
-/// image per page, fit to the page with a small margin. The QuestPDF community
-/// license is assumed to be configured by the application startup.
+/// image per page, fit to the page with a small margin. A sheet lies as it was
+/// taken, a till receipt gets a page of its own shape instead of being shrunk
+/// to the height of A4. The QuestPDF community license is assumed to be
+/// configured by the application startup.
 /// </summary>
 public sealed class ImageToPdfService
 {
+    // The paper of a till, in millimetres; a page of a PDF cannot be longer than five metres.
+    private const float ReceiptWidth = 80;
+    private const float MaxReceiptLength = 5000;
+
     /// <summary>
     /// Renders the supplied images into a PDF, one image per page.
     /// </summary>
@@ -30,17 +36,23 @@ public sealed class ImageToPdfService
                     continue;
                 }
 
+                var (content, width, height) = PictureReader.Upright(image);
                 container.Page(page =>
                 {
-                    page.Size(PageSizes.A4);
+                    page.Size(PageFor(width, height));
                     page.Margin(fullPage ? 0 : 20);
                     page.Content()
                         .AlignCenter()
                         .AlignMiddle()
-                        .Image(image)
+                        .Image(content)
                         .FitArea();
                 });
             }
         }).GeneratePdf();
     }
+
+    private static PageSize PageFor(int width, int height)
+        => height > width * 2 ? new PageSize(ReceiptWidth, Math.Min(ReceiptWidth * height / width, MaxReceiptLength), Unit.Millimetre)
+            : width > height ? PageSizes.A4.Landscape()
+            : PageSizes.A4;
 }

@@ -83,12 +83,12 @@ public sealed class ThumbnailService
                 pdfBytes,
                 page: 0,
                 password: null,
-                options: new RenderOptions(Width: MaxWidth, WithAspectRatio: true));
+                options: new RenderOptions(Width: MaxWidth, WithAspectRatio: true, WithAnnotations: true, WithFormFill: true));
         }
 
         if (ImageExtensions.Contains(ext))
         {
-            return SKBitmap.Decode(absolutePath);
+            return PictureReader.Load(absolutePath);
         }
 
         return null;

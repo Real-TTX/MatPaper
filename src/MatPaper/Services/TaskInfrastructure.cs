@@ -174,14 +174,20 @@ public class SmbImportSettings
 }
 
 /// <summary>
-/// The fields every import settings type shares. Lets the runner read ownership out of
-/// <see cref="ImportTask.SettingsJson"/> without knowing the concrete settings type.
+/// The fields every import settings type shares: what the documents of a rule get. Lets the runner read
+/// them out of <see cref="ImportTask.SettingsJson"/> without knowing the concrete settings type.
 /// </summary>
 public class CommonImportSettings
 {
     public long? OwnerUserId { get; set; }
     public bool IsCommon { get; set; }
     public bool SkipInbox { get; set; }
+    public long? StorageLocationId { get; set; }
+    public long? RecipientId { get; set; }
+    public long? CorrespondentId { get; set; }
+    public long? DocumentTypeId { get; set; }
+    public long? ProjectId { get; set; }
+    public List<long>? TagIds { get; set; }
 }
 
 /// <summary>

@@ -52,7 +52,7 @@
 
                 <mp-field asp-for="Input.PathTemplate" label='@L["Path template"]' mono="true" full="true"
                           placeholder="{Correspondent}/{Year}/{DocumentType}/{Date} {Title}{Ext}"
-                          help='@L["Placeholders: {Year} {Month} {Date} {Title} {Correspondent} {DocumentType} {Asn} {Ext} {Id}. {Asn} is the archive number as on the label (ASN00017) and empty for a document without one."]' />
+                          help='@L["Placeholders: {Year} {Month} {Date} {Title} {Recipient} {Correspondent} {DocumentType} {Asn} {Ext} {Id}. {Asn} is the archive number as on the label (ASN00017) and empty for a document without one."]' />
             </div>
         </div>
     </div>
@@ -64,7 +64,7 @@
                       help='@L["Name [a1b2c3d4].pdf: files with the same name stay apart, and a file that was moved by hand is recognised again by its ID. Existing files get the ID through Align to template."]' />
 
             <mp-field asp-for="Input.WriteMetadataFiles" kind="switch" label='@L["Write metadata files"]'
-                      help='@L["Next to every filed document a .matpaper.json file holds its type, correspondent, tags and invoice data, and follows it when it moves. Import tasks and the storage search read it back."]' />
+                      help='@L["Next to every filed document a .matpaper.json file holds its type, recipient, correspondent, tags and invoice data, and follows it when it moves. Import tasks and the storage search read it back."]' />
             @if (Model.IsEdit && Model.Input.WriteMetadataFiles)
             {
                 <div><mp-button variant="secondary" handler="WriteMetadataFiles" icon="file-plus">@L["Write for all documents now"]</mp-button></div>

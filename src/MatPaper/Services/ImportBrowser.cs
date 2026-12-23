@@ -210,10 +210,7 @@ public sealed class ImportBrowser
                         continue;
                     }
 
-                    var attachments = summary.Attachments
-                        .Select(a => a.FileName ?? string.Empty)
-                        .Where(name => name.Length > 0 && extensions.Contains(Path.GetExtension(name).ToLowerInvariant()))
-                        .ToList();
+                    var attachments = MailReader.FileNames(summary.Body, extensions, subject).ToList();
 
                     if (attachments.Count == 0 && !settings.ImportBodyAsPdf)
                     {
@@ -304,7 +301,7 @@ public sealed class ImportBrowser
                     continue;
                 }
 
-                var attachments = AttachmentNames(message, extensions);
+                var attachments = MailReader.Files(message, extensions).Select(f => f.Name).ToList();
                 if (attachments.Count == 0 && !settings.ImportBodyAsPdf)
                 {
                     continue;
@@ -326,27 +323,6 @@ public sealed class ImportBrowser
                 await client.DisconnectAsync(true, ct).ConfigureAwait(false);
             }
         }
-    }
-
-    private static List<string> AttachmentNames(MimeKit.MimeMessage message, IReadOnlyCollection<string> extensions)
-    {
-        var names = new List<string>();
-        foreach (var attachment in message.Attachments)
-        {
-            var fileName = attachment.ContentDisposition?.FileName ?? attachment.ContentType?.Name;
-            if (string.IsNullOrWhiteSpace(fileName))
-            {
-                continue;
-            }
-
-            var ext = Path.GetExtension(fileName).ToLowerInvariant();
-            if (ext.Length > 0 && extensions.Contains(ext))
-            {
-                names.Add(fileName);
-            }
-        }
-
-        return names;
     }
 
     private static PreviewItem ToPreviewItem(MimeKit.MimeMessage message, List<string> attachments, bool bodyAsPdf)

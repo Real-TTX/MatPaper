@@ -86,6 +86,7 @@
                     <div class="mat-form__grid">
                         <mp-picker asp-for="Input.StorageLocationId" label='@L["Storage location"]' asp-items="Model.StorageLocationOptions" placeholder='@L["— default —"]' />
                         <mp-picker asp-for="Input.OwnerUserId" label='@L["Inbox of"]' asp-items="Model.UserOptions" placeholder='@L["— Task creator —"]' />
+                        <mp-picker create="false" asp-for="Input.RecipientId" label='@L["Recipient"]' asp-items="Model.RecipientOptions" placeholder='@L["— None —"]' />
                         <mp-picker asp-for="Input.ProjectId" label='@L["Project"]' asp-items="Model.ProjectOptions" placeholder='@L["— None —"]' />
                         <mp-picker asp-for="TagIds" label='@L["Tags"]' asp-items="Model.TagOptions" multiple="true" placeholder='@L["Add tags…"]' />
                         <mp-field asp-for="Input.IsCommon" kind="switch" label='@L["Common area (visible to everyone)"]' full="true" />

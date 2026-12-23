@@ -10,8 +10,9 @@ namespace MatPaper.Services;
 /// What an import task remembers between runs, so a run only looks at what is new:
 /// <list type="bullet">
 /// <item>IMAP: the folder's UIDVALIDITY and the highest UID handled. A UID only grows, so the
-/// next run asks the server for UIDs above it. If the server renumbers the folder
-/// (UIDVALIDITY changes) the stored UID is meaningless and the run starts over.</item>
+/// next run asks the server for UIDs above it, and for those in <see cref="Retry"/>: messages below
+/// it with something that could not be stored. If the server renumbers the folder
+/// (UIDVALIDITY changes) the stored UIDs are meaningless and the run starts over.</item>
 /// <item>POP3 and files: a set of <see cref="Seen"/> identifiers (UIDL of a message, or a
 /// fingerprint of path + size + modification time of a file). It only ever holds entries that
 /// still exist on the server/folder, so it cannot grow beyond the mailbox or folder itself.</item>
@@ -24,6 +25,7 @@ public sealed class ImportSyncState
 {
     public long? UidValidity { get; set; }
     public long LastUid { get; set; }
+    public List<uint> Retry { get; set; } = new();
     public List<string> Seen { get; set; } = new();
 }
 

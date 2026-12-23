@@ -73,6 +73,10 @@ public class DetailsModel : PageModel
             var names = await _db.Tags.AsNoTracking().Where(t => s.TagIds.Contains(t.Id)).OrderBy(t => t.Name).Select(t => t.Name).ToListAsync();
             What.Add((_l["Tags"].Value, string.Join(", ", names)));
         }
+        if (s.RecipientId is long rid)
+        {
+            What.Add((_l["Recipient"].Value, await _db.Recipients.AsNoTracking().Where(x => x.Id == rid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));
+        }
         if (s.CorrespondentId is long cid)
         {
             What.Add((_l["Correspondent"].Value, await _db.Correspondents.AsNoTracking().Where(x => x.Id == cid).Select(x => x.Name).FirstOrDefaultAsync() ?? none));

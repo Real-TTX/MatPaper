@@ -1,4 +1,5 @@
 using MatPaper.Services;
+using MatPaper.Tests.Support;
 
 namespace MatPaper.Tests;
 
@@ -133,5 +134,86 @@ public sealed class AmountTests
     {
         // "ust" in "August", "summe" in "Summenzeile"
         Assert.Null(InvoiceAmountReader.Read("Im August 2025 wurden 12,50 Liter getankt"));
+    }
+
+    public static TheoryData<string> Letters => HandwrittenLetters.Names(l => !l.HasNoTotal);
+
+    [Theory]
+    [MemberData(nameof(Letters))]
+    public void The_amounts_of_a_letter_set_by_hand_are_read(string name)
+    {
+        var letter = HandwrittenLetters.Get(name);
+        var guess = InvoiceAmountReader.Read(letter.Text);
+        Assert.Equal(((decimal?)letter.Gross, (decimal?)letter.Net, (decimal?)letter.Tax), (guess?.Gross, guess?.Net, guess?.Tax));
+    }
+
+    private static (decimal? Gross, decimal? Net, decimal? Tax) Read(string text) => InvoiceAmountReader.Read(text) is { } g ? (g.Gross, g.Net, g.Tax) : default;
+
+    [Fact]
+    public void The_total_wins_against_a_sum_on_a_later_page()
+        => Assert.Equal(44.95m, Read("Rechnungsbetrag 44,95 €\nIhre Verbindungen im Einzelnen\nSumme Sonderrufnummern 3,20").Gross);
+
+    [Theory]
+    [InlineData("Nettobetrag\nUSt 19 %\nRechnungsbetrag\n100,00 EUR\n19,00 EUR\n119,00 EUR")]
+    [InlineData("Nettobetrag\nUSt 19 %\nRechnungsbetrag\n\n100,00 EUR\n19,00 EUR\n119,00 EUR")]
+    [InlineData("Nettobetrag USt 19 % Rechnungsbetrag\n100,00 EUR 19,00 EUR 119,00 EUR")]
+    public void Totals_set_in_columns_find_their_words(string text) => Assert.Equal((119m, 100m, 19m), Read(text));
+
+    [Theory]
+    [InlineData("Rechnungsbetrag 119,00 €\nDer Rechnungsbetrag wird am 28.03. abgebucht.", 119)]
+    [InlineData("Rechnungsbetrag 119,00 €\nZahlbetrag fällig am 28.03.2026", 119)]
+    [InlineData("Rechnungsbetrag 119,00 €\nGesamtbetrag am 28.03.26 fällig", 119)]
+    public void A_day_is_no_money(string text, double expected) => Assert.Equal((decimal)expected, Read(text).Gross);
+
+    [Theory]
+    [InlineData("Gesamtbetrag 1.200,- €", 1200)]
+    [InlineData("Gesamtbetrag 1.200,-- EUR", 1200)]
+    [InlineData("Gesamtbetrag 49 EUR", 49)]
+    [InlineData("Gesamtbetrag: € 49", 49)]
+    [InlineData("Gutschriftsbetrag 119,00- EUR", -119)]
+    [InlineData("Gutschriftsbetrag -119,00 EUR", -119)]
+    [InlineData("Gesamtbetrag 1.234 €", 1234)]
+    [InlineData("Total due $1,234.56", 1234.56)]
+    public void Every_way_to_print_a_total_is_read(string text, double expected) => Assert.Equal((decimal)expected, Read(text).Gross);
+
+    [Theory]
+    [InlineData("Gesamtbetrag 4711")] // a number without a currency
+    [InlineData("Gesamtbetrag netto 100,00 €")]
+    public void Neither_a_bare_number_nor_a_net_sum_is_the_total(string text) => Assert.Null(InvoiceAmountReader.Read(text));
+
+    [Fact]
+    public void A_net_sum_beside_the_total_is_the_net()
+        => Assert.Equal((119m, 100m, 19m), Read("Gesamtbetrag netto 100,00 €\nMwSt. 19 % 19,00 €\nGesamtbetrag brutto 119,00 €"));
+
+    [Fact]
+    public void Two_rates_of_tax_add_up()
+        => Assert.Equal((226m, 200m, 26m), Read("Summe netto 200,00 €\nMwSt. 19 % auf 100,00 € 19,00 €\nMwSt. 7 % auf 100,00 € 7,00 €\nGesamtbetrag 226,00 €"));
+
+    [Fact]
+    public void The_rows_of_the_rates_are_not_the_total()
+    {
+        Assert.Equal(13.44m, Read("Summe 13,44 EUR\nMwSt Netto Steuer Brutto\n19% 2,93 0,56 3,49\n7% 9,30 0,65 9,95").Gross);
+        Assert.Equal((226m, 200m, 26m), Read("Netto MwSt Brutto\n100,00 19,00 119,00\n100,00 7,00 107,00\n200,00 26,00 226,00"));
+    }
+
+    [Fact]
+    public void Words_about_a_discount_do_not_hide_the_total()
+    {
+        Assert.Equal(90m, Read("Zwischensumme 100,00 €\nRabatt 10,00 €\nGesamtbetrag inkl. Rabatt 90,00 €").Gross);
+        Assert.Equal(90m, Read("Besuchen Sie unsere Webseite\nGesamtbetrag 90,00 € siehe Webseite").Gross);
+    }
+
+    [Theory]
+    [InlineData("Rechnungsbetrag 1.200,00 €\nzu zahlen in 12 Raten zu je 100,00 €")]
+    [InlineData("Rechnungsbetrag 1.200,00 €\nAnzahlung 200,00 €\nnoch zu zahlen 1.000,00 €")]
+    [InlineData("Rechnungsbetrag 1.200,00 €\nBei Zahlung innerhalb von 8 Tagen 2 % Skonto, Zahlbetrag 1.176,00 €")]
+    public void The_total_of_the_invoice_wins_against_what_is_left_to_pay(string text) => Assert.Equal(1200m, Read(text).Gross);
+
+    [Fact]
+    public void A_total_nothing_confirms_is_marked()
+    {
+        Assert.True(InvoiceAmountReader.Read("Stuhl 40,00\nTisch 90,00\nSumme 40,00")!.Unsure);
+        Assert.False(InvoiceAmountReader.Read("Nettobetrag 100,00 €\nMwSt. 19 % 19,00 €\nRechnungsbetrag 119,00 €")!.Unsure);
+        Assert.Equal("Rechnungsbetrag 119,00 €", InvoiceAmountReader.Read("Nettobetrag 100,00 €\nMwSt. 19 % 19,00 €\nRechnungsbetrag 119,00 €")!.Text);
     }
 }

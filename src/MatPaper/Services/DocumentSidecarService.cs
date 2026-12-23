@@ -8,7 +8,7 @@ namespace MatPaper.Services;
 
 /// <summary>
 /// The metadata of a document as it is stored in <c>{file}.matpaper.json</c> next to the file.
-/// Types, correspondents, projects and tags are written by NAME, never by id, so the file means the
+/// Types, correspondents, recipients, projects and tags are written by NAME, never by id, so the file means the
 /// same in any MatPaper instance and survives a rebuilt database.
 /// </summary>
 public sealed class DocumentSidecar
@@ -21,6 +21,9 @@ public sealed class DocumentSidecar
     public DateTime? DocumentDate { get; set; }
     public string? DocumentType { get; set; }
     public string? Correspondent { get; set; }
+
+    /// <summary>For whom the document is.</summary>
+    public string? Recipient { get; set; }
     public string? Project { get; set; }
     public List<string> Tags { get; set; } = new();
 
@@ -49,6 +52,10 @@ public sealed class DocumentSidecar
 
     public DateTime WrittenUtc { get; set; }
     public string Generator { get; set; } = "MatPaper";
+
+    /// <summary>What another program (or a newer MatPaper) put into the file: kept when the file is written again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Others { get; set; }
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -108,6 +115,9 @@ public sealed class DocumentSidecarService
         var correspondentName = document.CorrespondentId is long cid
             ? await _db.Correspondents.AsNoTracking().Where(c => c.Id == cid).Select(c => c.Name).FirstOrDefaultAsync(ct).ConfigureAwait(false)
             : null;
+        var recipientName = document.RecipientId is long rid
+            ? await _db.Recipients.AsNoTracking().Where(r => r.Id == rid).Select(r => r.Name).FirstOrDefaultAsync(ct).ConfigureAwait(false)
+            : null;
         var projectName = document.ProjectId is long pid
             ? await _db.Projects.AsNoTracking().Where(p => p.Id == pid).Select(p => p.Name).FirstOrDefaultAsync(ct).ConfigureAwait(false)
             : null;
@@ -124,6 +134,7 @@ public sealed class DocumentSidecarService
             DocumentDate = document.DocumentDate,
             DocumentType = typeName,
             Correspondent = correspondentName,
+            Recipient = recipientName,
             Project = projectName,
             Tags = tags,
             Reviewed = document.ReviewState == ReviewState.Reviewed,
@@ -168,6 +179,7 @@ public sealed class DocumentSidecarService
             }
 
             var sidecar = await BuildAsync(document, ct).ConfigureAwait(false);
+            sidecar.Others = (await ReadAsync(location, document.RelativePath, ct).ConfigureAwait(false))?.Others;
             await _storage.WriteCompanionAsync(location, document.RelativePath, DocumentStorageService.MetadataCompanion, sidecar.ToJson(), ct).ConfigureAwait(false);
             return true;
         }
@@ -205,11 +217,13 @@ public sealed class DocumentSidecarService
     private readonly Dictionary<string, long> _correspondentCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _tagCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long?> _projectCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long?> _recipientCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Copies a sidecar's metadata onto a document that is about to be saved. Missing types,
-    /// correspondents and tags are created by name (a project is only matched, never created: it
-    /// has an owner and sharing). The document's own file facts stay untouched.
+    /// correspondents and tags are created by name (a project and a recipient are only matched, never
+    /// created: one has an owner and sharing, the other steers the recognition and is the administrators').
+    /// The document's own file facts stay untouched.
     /// </summary>
     public async Task ApplyAsync(Document document, DocumentSidecar sidecar, long? actingUserId, CancellationToken ct)
     {
@@ -242,19 +256,13 @@ public sealed class DocumentSidecarService
                 return created.Id;
             }) ?? document.CorrespondentId;
 
-        if (!string.IsNullOrWhiteSpace(sidecar.Project))
-        {
-            var key = sidecar.Project.Trim();
-            if (!_projectCache.TryGetValue(key, out var projectId))
-            {
-                projectId = await _db.Projects.AsNoTracking()
-                    .Where(p => p.UpdateState != UpdateState.Deleted && p.Name.ToLower() == key.ToLower())
-                    .Select(p => (long?)p.Id).FirstOrDefaultAsync(ct).ConfigureAwait(false);
-                _projectCache[key] = projectId;
-            }
+        document.RecipientId = await MatchAsync(sidecar.Recipient, _recipientCache,
+            name => _db.Recipients.AsNoTracking().Where(r => r.UpdateState != UpdateState.Deleted && r.Name.ToLower() == name.ToLower()).Select(r => (long?)r.Id).FirstOrDefaultAsync(ct))
+            .ConfigureAwait(false) ?? document.RecipientId;
 
-            document.ProjectId = projectId ?? document.ProjectId;
-        }
+        document.ProjectId = await MatchAsync(sidecar.Project, _projectCache,
+            name => _db.Projects.AsNoTracking().Where(p => p.UpdateState != UpdateState.Deleted && p.Name.ToLower() == name.ToLower()).Select(p => (long?)p.Id).FirstOrDefaultAsync(ct))
+            .ConfigureAwait(false) ?? document.ProjectId;
 
         foreach (var tagName in sidecar.Tags.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()).Distinct(StringComparer.OrdinalIgnoreCase))
         {
@@ -306,11 +314,42 @@ public sealed class DocumentSidecarService
             document.BuyerName = sidecar.BuyerName;
             document.BuyerReference = sidecar.BuyerReference;
         }
+        else
+        {
+            // what was read or typed for an ordinary document comes back; what the file does not say stays open for the recognition
+            if (sidecar.GrossAmount is not null)
+            {
+                document.NetAmount = sidecar.NetAmount;
+                document.TaxAmount = sidecar.TaxAmount;
+                document.GrossAmount = sidecar.GrossAmount;
+                document.Currency = sidecar.Currency;
+            }
+
+            document.DueDate = sidecar.DueDate.HasValue ? DateTime.SpecifyKind(sidecar.DueDate.Value, DateTimeKind.Utc) : document.DueDate;
+        }
 
         if (sidecar.Reviewed)
         {
             document.ReviewState = ReviewState.Reviewed;
         }
+    }
+
+    /// <summary>The id of an entry that exists by that name, else null (looked up once per name).</summary>
+    private static async Task<long?> MatchAsync(string? name, Dictionary<string, long?> cache, Func<string, Task<long?>> find)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var key = name.Trim();
+        if (!cache.TryGetValue(key, out var id))
+        {
+            id = await find(key).ConfigureAwait(false);
+            cache[key] = id;
+        }
+
+        return id;
     }
 
     private static async Task<long?> ResolveAsync(

@@ -55,6 +55,7 @@ public sealed class DocumentExporter
         bool HasEInvoiceXml,
         long? ArchiveSerialNumber,
         string? ArchiveNumberPrefix,
+        string? Recipient,
         string OriginalFileName,
         string RelativePath,
         bool IsStaged,
@@ -81,6 +82,7 @@ public sealed class DocumentExporter
                 d.HasEInvoiceXml,
                 d.ArchiveSerialNumber,
                 d.ArchiveNumberPrefix,
+                d.Recipient != null ? d.Recipient.Name : null,
                 d.OriginalFileName,
                 d.RelativePath,
                 d.IsStaged,
@@ -245,7 +247,7 @@ public sealed class DocumentExporter
         {
             _l["Date"].Value, _l["Correspondent"].Value, _l["Title"].Value, _l["Type"].Value, _l["Invoice no."].Value,
             _l["Net"].Value, _l["VAT"].Value, _l["Gross"].Value, _l["Currency"].Value, _l["Due date"].Value,
-            _l["Tags"].Value, _l["E-invoice"].Value, _l["Archive no."].Value,
+            _l["Tags"].Value, _l["E-invoice"].Value, _l["Archive no."].Value, _l["Recipient"].Value,
         };
         if (fileNames is not null)
         {
@@ -272,6 +274,7 @@ public sealed class DocumentExporter
                 string.Join(", ", row.Tags),
                 row.IsEInvoice ? _l["Yes"].Value : string.Empty,
                 row.ArchiveSerialNumber is long number ? numbers.AsnShort(row.ArchiveNumberPrefix, number) : string.Empty,
+                row.Recipient ?? string.Empty,
             };
             if (fileNames is not null)
             {

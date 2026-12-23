@@ -90,6 +90,7 @@ Konventionen für **jede** Tabelle:
 - `PathTemplate`: human-readable Ablageschema, z. B. `{Correspondent}/{Year}/{DocumentType}/{Date} {Title}{Ext}`
 
 **Correspondent** — `Id, Name, MatchPattern (nullable, für Auto-Zuordnung), Notes, UpdateState, Audit`
+**Recipient** — `Id, Name, Kind (Firma/Person), Erkennungsmerkmale, Vorauswahl (Tags, Projekt, Speicherort), UpdateState, Audit` (für wen das Dokument ist)
 **Tag** — `Id, Name, Color, UpdateState, Audit`
 **Project** — `Id, Name, Color, UpdateState, Audit` (im UI als `#ProjectName`)
 **DocumentType** — `Id, Name, UpdateState, Audit` (Seed: Rechnung, Angebot, Anfrage, Auftragsbestätigung, Lieferschein, Vertrag, Mahnung, Kontoauszug, Bescheid, Sonstiges)

@@ -1,15 +1,17 @@
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Api;
 
 /// <summary>
-/// The names documents are filed by, through the API (<c>/correspondents</c>, <c>/tags</c>, <c>/document-types</c>, <c>/projects</c>): every field and how
-/// many documents of the archive the person sees carry each, and – with a key that may write – made, changed and deleted by <see cref="NameService"/>, so the
-/// rules are those of the pages (document types: administrators; a project: its owner or an administrator; correspondents and tags: anybody).
+/// The names documents are filed by, through the API (<c>/correspondents</c>, <c>/recipients</c>, <c>/tags</c>, <c>/document-types</c>, <c>/projects</c>): every
+/// field and how many documents of the archive the person sees carry each, and – with a key that may write – made, changed and deleted by
+/// <see cref="NameService"/> and <see cref="RecipientService"/>, so the rules are those of the pages (recipients and document types: administrators; a project:
+/// its owner or an administrator; correspondents and tags: anybody).
 /// </summary>
-public sealed class NameApiService(AppDbContext db, CurrentUser user, NameService names)
+public sealed class NameApiService(AppDbContext db, CurrentUser user, NameService names, RecipientService recipients)
 {
     public async Task<List<CorrespondentItem>> CorrespondentsAsync(long? only, CancellationToken ct)
     {
@@ -21,6 +23,48 @@ public sealed class NameApiService(AppDbContext db, CurrentUser user, NameServic
             .Select(c => new CorrespondentItem(c.Id, c.Name, c.MatchPattern, c.Email, c.Phone, c.Address, c.Notes, counts.GetValueOrDefault(c.Id)))
             .ToList();
     }
+
+    /// <summary>The recipients; an administrator also gets what they are recognised by, their notes and presets, as only they open the page of a recipient.</summary>
+    public async Task<List<RecipientItem>> RecipientsAsync(long? only, CancellationToken ct)
+    {
+        var counts = await CountAsync(Archive().Where(d => d.RecipientId != null).Select(d => d.RecipientId!.Value), ct);
+        var rows = await db.Recipients.AsNoTracking()
+            .Where(r => r.UpdateState != UpdateState.Deleted && (only == null || r.Id == only))
+            .OrderBy(r => r.Name)
+            .ToListAsync(ct);
+        if (!user.IsAdmin)
+        {
+            return rows.Select(r => Item(r, counts)).ToList();
+        }
+
+        var tags = await db.Tags.AsNoTracking().Where(t => t.UpdateState != UpdateState.Deleted).OrderBy(t => t.Name)
+            .Select(t => new TagRef(t.Id, t.Name, t.Color)).ToListAsync(ct);
+        var projects = await db.Projects.AsNoTracking().Where(p => p.UpdateState != UpdateState.Deleted)
+            .Select(p => new NamedRef(p.Id, p.Name)).ToDictionaryAsync(p => p.Id, ct);
+        var locations = await db.StorageLocations.AsNoTracking().Where(s => s.UpdateState != UpdateState.Deleted)
+            .Select(s => new NamedRef(s.Id, s.Name)).ToDictionaryAsync(s => s.Id, ct);
+        return rows.Select(r =>
+        {
+            var preset = ImportGroupDefaults.ParseTagIds(r.TagIds);
+            return Item(r, counts) with
+            {
+                OtherNames = RecipientProfile.Lines(r.OtherNames),
+                Address = r.Address,
+                VatIds = RecipientProfile.Lines(r.VatIds),
+                TaxNumbers = RecipientProfile.Lines(r.TaxNumbers),
+                Ibans = RecipientProfile.Lines(r.Ibans),
+                CustomerNumbers = RecipientProfile.Lines(r.CustomerNumbers),
+                Emails = RecipientProfile.Lines(r.Emails),
+                Notes = r.Notes,
+                Tags = tags.Where(t => preset.Contains(t.Id)).ToList(),
+                Project = r.ProjectId is long project ? projects.GetValueOrDefault(project) : null,
+                StorageLocation = r.StorageLocationId is long location ? locations.GetValueOrDefault(location) : null,
+            };
+        }).ToList();
+    }
+
+    private static RecipientItem Item(Recipient r, Dictionary<long, int> counts)
+        => new() { Id = r.Id, Name = r.Name, Kind = r.Kind.ToString().ToLowerInvariant(), DocumentCount = counts.GetValueOrDefault(r.Id) };
 
     public async Task<List<TagItem>> TagsAsync(long? only, CancellationToken ct)
     {
@@ -70,6 +114,69 @@ public sealed class NameApiService(AppDbContext db, CurrentUser user, NameServic
         return (await CorrespondentsAsync(saved.Id, ct))[0];
     }
 
+    public async Task<RecipientItem> SaveRecipientAsync(long? id, RecipientChange change, CancellationToken ct)
+    {
+        RequireWrite();
+        RecipientKind? kind = change.Kind?.Trim().ToLowerInvariant() switch
+        {
+            null or "" => null,
+            "company" => RecipientKind.Company,
+            "person" => RecipientKind.Person,
+            _ => throw new ApiException(400, "kind", "kind is company or person."),
+        };
+        if (user.IsAdmin)
+        {
+            await CheckPresetsAsync(change, ct);
+        }
+
+        var saved = Accept(await recipients.SaveAsync(id, new RecipientInput
+        {
+            Name = change.Name,
+            Kind = kind,
+            OtherNames = Lines(change.OtherNames),
+            Address = change.Address,
+            VatIds = Lines(change.VatIds),
+            TaxNumbers = Lines(change.TaxNumbers),
+            Ibans = Lines(change.Ibans),
+            CustomerNumbers = Lines(change.CustomerNumbers),
+            Emails = Lines(change.Emails),
+            Notes = change.Notes,
+            TagIds = change.TagIds,
+            ProjectId = change.ProjectId,
+            StorageLocationId = change.StorageLocationId,
+        }, ct));
+        return (await RecipientsAsync(saved.Id, ct))[0];
+    }
+
+    /// <summary>A preset the body named must exist: the page only offers what is there, a program can send a typo.</summary>
+    private async Task CheckPresetsAsync(RecipientChange change, CancellationToken ct)
+    {
+        foreach (var id in change.TagIds ?? [])
+        {
+            Exists("tagIds", id, await db.Tags.AnyAsync(t => t.Id == id && t.UpdateState != UpdateState.Deleted, ct));
+        }
+
+        if (change.ProjectId is long project and not 0)
+        {
+            Exists("projectId", project, await db.Projects.AnyAsync(p => p.Id == project && p.UpdateState != UpdateState.Deleted, ct));
+        }
+
+        if (change.StorageLocationId is long location and not 0)
+        {
+            Exists("storageLocationId", location, await db.StorageLocations.AnyAsync(s => s.Id == location && s.UpdateState != UpdateState.Deleted, ct));
+        }
+
+        static void Exists(string field, long id, bool exists)
+        {
+            if (!exists)
+            {
+                throw new ApiException(400, field, $"There is no such entry (id {id}).");
+            }
+        }
+    }
+
+    private static string? Lines(IReadOnlyList<string>? entries) => entries is null ? null : string.Join('\n', entries);
+
     public async Task<TagItem> SaveTagAsync(long? id, TagChange change, CancellationToken ct)
     {
         RequireWrite();
@@ -92,6 +199,8 @@ public sealed class NameApiService(AppDbContext db, CurrentUser user, NameServic
     }
 
     public async Task DeleteCorrespondentAsync(long id, CancellationToken ct) => Refuse(await DeleteAsync(() => names.DeleteCorrespondentAsync(id, ct)));
+
+    public async Task DeleteRecipientAsync(long id, CancellationToken ct) => Refuse(await DeleteAsync(() => recipients.DeleteAsync(id, ct)));
 
     public async Task DeleteTagAsync(long id, CancellationToken ct) => Refuse(await DeleteAsync(() => names.DeleteTagAsync(id, ct)));
 

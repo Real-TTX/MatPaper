@@ -14,12 +14,13 @@ public sealed class PaperMcpTools(DocumentApiService documents)
     private const int MaxText = 20000;
 
     [McpServerTool(Name = "search_documents", Title = "Search documents", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("Finds documents in MatPaper. All filters are optional and combine. Names of correspondents, types, tags and projects are matched "
-        + "exactly (case does not matter); call list_correspondents, list_document_types, list_tags first when unsure. Returns id, title, date, "
-        + "correspondent, type, tags and invoice data (amounts, currency, invoice number; credit notes are negative).")]
+    [Description("Finds documents in MatPaper. All filters are optional and combine. Names of correspondents, recipients, types, tags and "
+        + "projects are matched exactly (case does not matter); call list_correspondents, list_recipients, list_document_types, list_tags first when unsure. "
+        + "Returns id, title, date, correspondent, recipient, type, tags and invoice data (amounts, currency, invoice number; credit notes are negative).")]
     public async Task<DocumentPage> SearchDocuments(
         [Description("Full-text search over the text and the title (German stemming), e.g. 'Stromabrechnung 2025'.")] string? query = null,
-        [Description("Correspondent names or ids.")] string[]? correspondent = null,
+        [Description("Correspondent names or ids: the other side (who wrote it or whom it was written to).")] string[]? correspondent = null,
+        [Description("Recipient names or ids: for whom the document is (list_recipients).")] string[]? recipient = null,
         [Description("Document type names or ids, e.g. 'Rechnung', 'Angebot'.")] string[]? documentType = null,
         [Description("Tag names or ids.")] string[]? tag = null,
         [Description("'any' (default): one of the tags; 'all': every tag.")] string? tagMatch = null,
@@ -37,6 +38,7 @@ public sealed class PaperMcpTools(DocumentApiService documents)
         {
             Q = query,
             Correspondent = correspondent ?? [],
+            Recipient = recipient ?? [],
             Type = documentType ?? [],
             Tag = tag ?? [],
             TagMatch = tagMatch,
@@ -71,7 +73,8 @@ public sealed class PaperMcpTools(DocumentApiService documents)
     [Description("Adds up the amounts of the documents of a filter, per currency: e.g. everything of one correspondent in 2025. Says how many documents "
         + "have no amount, so a total is never mistaken for complete. Net and tax are only given when every document with a gross amount has them.")]
     public async Task<TotalsAnswer> InvoiceTotals(
-        [Description("Correspondent names or ids.")] string[]? correspondent = null,
+        [Description("Correspondent names or ids: the other side (who wrote it or whom it was written to).")] string[]? correspondent = null,
+        [Description("Recipient names or ids: for whom the document is (list_recipients).")] string[]? recipient = null,
         [Description("Document type names or ids, e.g. 'Rechnung'.")] string[]? documentType = null,
         [Description("Tag names or ids.")] string[]? tag = null,
         [Description("'any' (default) or 'all'.")] string? tagMatch = null,
@@ -86,6 +89,7 @@ public sealed class PaperMcpTools(DocumentApiService documents)
         {
             Q = query,
             Correspondent = correspondent ?? [],
+            Recipient = recipient ?? [],
             Type = documentType ?? [],
             Tag = tag ?? [],
             TagMatch = tagMatch,
@@ -98,8 +102,12 @@ public sealed class PaperMcpTools(DocumentApiService documents)
     }
 
     [McpServerTool(Name = "list_correspondents", Title = "Correspondents", ReadOnly = true, Idempotent = true, OpenWorld = false)]
-    [Description("All correspondents (senders and recipients) with their ids.")]
+    [Description("All correspondents with their ids: the other side of the documents (suppliers, authorities, customers). For whom a document is says list_recipients.")]
     public Task<List<NamedRef>> ListCorrespondents(CancellationToken ct = default) => documents.CorrespondentsAsync(ct);
+
+    [McpServerTool(Name = "list_recipients", Title = "Recipients", ReadOnly = true, Idempotent = true, OpenWorld = false)]
+    [Description("The recipients with their ids: the companies and persons of this archive, for whom the documents are.")]
+    public Task<List<NamedRef>> ListRecipients(CancellationToken ct = default) => documents.RecipientsAsync(ct);
 
     [McpServerTool(Name = "list_document_types", Title = "Document types", ReadOnly = true, Idempotent = true, OpenWorld = false)]
     [Description("All document types (Rechnung, Angebot, Vertrag ...) with their ids.")]

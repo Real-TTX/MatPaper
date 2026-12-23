@@ -19,6 +19,9 @@ public sealed class FilterQuery
     /// <summary>Correspondent by id or name; repeat for several, "none" for documents without one.</summary>
     [FromQuery(Name = "correspondent")] public StringValues? Correspondent { get; set; }
 
+    /// <summary>Recipient (for whom the document is) by id or name; repeat for several, "none" for documents without one.</summary>
+    [FromQuery(Name = "recipient")] public StringValues? Recipient { get; set; }
+
     /// <summary>Document type by id or name ("Rechnung").</summary>
     [FromQuery(Name = "type")] public StringValues? Type { get; set; }
 
@@ -62,6 +65,7 @@ public sealed class FilterQuery
     {
         Q = Q,
         Correspondent = PaperApi.Values(Correspondent),
+        Recipient = PaperApi.Values(Recipient),
         Type = PaperApi.Values(Type),
         Tag = PaperApi.Values(Tag),
         TagMatch = TagMatch,
@@ -263,7 +267,7 @@ public static class PaperApi
 
         api.MapPatch("/documents/{id:long}", async (long id, DocumentChange change, DocumentApiService documents, CancellationToken ct) =>
                 await documents.ChangeAsync(id, change, ct))
-            .WithSummary("Change title, date, correspondent, type, project, archive number, review (reviewed, pending, ignored; with storageLocation and filingMode on confirming), amounts, invoice number, due date and tags (a key that may write). A filed file follows the template of its location.");
+            .WithSummary("Change title, date, correspondent, recipient, type, project, archive number, review (reviewed, pending, ignored; with storageLocation and filingMode on confirming), amounts, invoice number, due date and tags (a key that may write). A filed file follows the template of its location.");
 
         api.MapGet("/documents/{id:long}/thumbnail", async (long id, DocumentApiService documents, CancellationToken ct) =>
                 await documents.ThumbnailPathAsync(id, ct) is { } path ? Results.File(path, "image/webp") : Results.NotFound())

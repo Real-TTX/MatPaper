@@ -1,0 +1,79 @@
+@page "/Recipients/Edit"
+@model MatPaper.Pages.Recipients.EditModel
+@using MatPaper.Data
+@{
+    ViewData["Breadcrumb"] = Model.IsEdit ? "Recipients / Edit" : "Recipients / New";
+    ViewData["Title"] = Model.IsEdit ? Model.Heading : null;
+    ViewData["Heading"] = Model.IsEdit ? Model.Heading : L["New recipient"].Value;
+    ViewData["Width"] = "narrow";
+}
+
+<div data-tabs class="mat-stack">
+    <div class="mat-tabs" role="tablist" aria-label='@L["Recipient"]'>
+        <button type="button" class="mat-tab" role="tab" id="rec-tab-general" aria-controls="rec-panel-general" aria-selected="true">@L["General"]</button>
+        <button type="button" class="mat-tab" role="tab" id="rec-tab-recognition" aria-controls="rec-panel-recognition" aria-selected="false" tabindex="-1">@L["Recognition"]</button>
+        <button type="button" class="mat-tab" role="tab" id="rec-tab-presets" aria-controls="rec-panel-presets" aria-selected="false" tabindex="-1">@L["Presets"]</button>
+    </div>
+
+    <form method="post" class="mat-form" novalidate>
+        <input type="hidden" asp-for="Id" />
+        <partial name="_ValidationSummary" />
+
+        <div class="mat-tabpanel" role="tabpanel" id="rec-panel-general" aria-labelledby="rec-tab-general">
+            <div class="mat-card">
+                <div class="mat-card__body">
+                    <div class="mat-form__grid">
+                        <mp-field asp-for="Input.Name" label='@L["Name"]' placeholder='@L["e.g. Firma A GmbH"]' required="true" full="true" />
+                        <fieldset class="mat-field mat-fieldset mat-field--full">
+                            <legend class="mat-legend">@L["Kind"]</legend>
+                            <div class="mat-checks mat-checks--inline">
+                                <label class="mat-check"><input type="radio" name="Input.Kind" value="@RecipientKind.Company" checked="@(Model.Input.Kind == RecipientKind.Company)" /><span class="mat-check__text">@L["Company"]</span></label>
+                                <label class="mat-check"><input type="radio" name="Input.Kind" value="@RecipientKind.Person" checked="@(Model.Input.Kind == RecipientKind.Person)" /><span class="mat-check__text">@L["Person"]</span></label>
+                            </div>
+                        </fieldset>
+                        <mp-field asp-for="Input.Address" kind="textarea" rows="3" label='@L["Address"]' help='@L["Street, ZIP and town on lines of their own."]' full="true" />
+                        <mp-field asp-for="Input.Notes" kind="textarea" rows="4" label='@L["Notes"]' placeholder='@L["Optional notes"]' full="true" />
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mat-tabpanel" role="tabpanel" id="rec-panel-recognition" aria-labelledby="rec-tab-recognition" hidden>
+            <div class="mat-card">
+                <div class="mat-card__body">
+                    <div class="mat-form__grid">
+                        <mp-field asp-for="Input.OtherNames" kind="textarea" rows="3" mono="true" label='@L["Other names"]' help='@L["One per line, e.g. Familie Mustermann."]' full="true" />
+                        <mp-field asp-for="Input.VatIds" kind="textarea" rows="2" mono="true" label='@L["VAT IDs"]' help='@L["One per line, e.g. DE123456789."]' />
+                        <mp-field asp-for="Input.TaxNumbers" kind="textarea" rows="2" mono="true" label='@L["Tax numbers"]' help='@L["One per line, e.g. 12/345/67890."]' />
+                        <mp-field asp-for="Input.Ibans" kind="textarea" rows="3" mono="true" label='@L["IBANs"]' help='@L["Own accounts, one per line."]' full="true" />
+                        <mp-field asp-for="Input.CustomerNumbers" kind="textarea" rows="3" mono="true" label='@L["Customer numbers"]' help='@L["Customer, contract and member numbers, one per line."]' full="true" />
+                        <mp-field asp-for="Input.Emails" kind="textarea" rows="3" mono="true" label='@L["Mail addresses"]' help='@L["One per line; @firma-a.de stands for the whole domain."]' full="true" />
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mat-tabpanel" role="tabpanel" id="rec-panel-presets" aria-labelledby="rec-tab-presets" hidden>
+            <div class="mat-card">
+                <div class="mat-card__body mat-stack">
+                    <p class="mat-muted">@L["New documents of this recipient get these when the field is still empty."]</p>
+                    <div class="mat-form__grid">
+                        <mp-picker asp-for="Input.TagIds" label='@L["Tags"]' asp-items="Model.TagOptions" multiple="true" placeholder='@L["Add tags…"]' class="mat-field--full" />
+                        <mp-picker asp-for="Input.ProjectId" label='@L["Project"]' asp-items="Model.ProjectOptions" placeholder='@L["— None —"]' />
+                        <mp-picker asp-for="Input.StorageLocationId" label='@L["Storage location"]' asp-items="Model.StorageLocationOptions" placeholder='@L["— default —"]' />
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <mp-button-row>
+            <mp-button variant="primary" icon="save">@L["Save"]</mp-button>
+            <mp-button variant="secondary" href="/Recipients" icon="back">@L["Back"]</mp-button>
+            @if (Model.IsEdit)
+            {
+                <mp-button-spacer />
+                <mp-button variant="danger" icon="trash" handler="Delete" confirm='@L["Delete this recipient? This cannot be undone."]' confirm-ok='@L["Delete"]'>@L["Delete"]</mp-button>
+            }
+        </mp-button-row>
+    </form>
+</div>

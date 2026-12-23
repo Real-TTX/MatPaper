@@ -128,8 +128,9 @@ builder.Services.AddScoped<PaperMailService>();
 // The API of MatPaper (/api/v1, docs/API.md) and its MCP server (/mcp, docs/MCP.md): personal keys (Account → API) that act as their user.
 builder.Services.AddPaperApi();
 builder.Services.AddMcpServer(o => o.ServerInstructions = "MatPaper is a document archive (invoices, letters, contracts). Search with search_documents, "
-        + "add up invoices with invoice_totals, read one with get_document. Amounts of credit notes are negative. Names of correspondents, "
-        + "types and tags must match exactly: list them first when unsure.")
+        + "add up invoices with invoice_totals, read one with get_document. Amounts of credit notes are negative. A recipient is one of the "
+        + "companies or persons of this archive a document is for, a correspondent the other side. Names of recipients, correspondents, types and tags must "
+        + "match exactly: list them first when unsure.")
     .WithHttpTransport(o => o.Stateless = true)
     .WithTools<PaperMcpTools>();
 

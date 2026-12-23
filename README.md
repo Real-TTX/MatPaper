@@ -137,6 +137,9 @@ sign-in page.
 ## Features (evolving)
 
 - Document storage with correspondents, tags, projects and document types
+- **Recipients**: for whom a document is - your companies, your household. MatPaper recognises it by the marks you enter (VAT ID, tax number,
+  IBAN, customer number, mail address, name and address) and gives a new document the tags, project and storage location of its recipient
+  ([Recipients](#recipients))
 - One inbox: everything that is not in the archive yet waits there — uploads, mail and
   folder imports, and files a storage search found — and is taken over with one click
 - Storage locations on local folders, **SMB/CIFS shares**, **Google Drive** or **OneDrive** —
@@ -251,6 +254,29 @@ Switched off, nothing of it shows anywhere in the app and no file is searched fo
 A small label (under 15 mm) is read reliably when the paper is scanned at 300 dpi or more; separator sheets from
 100 dpi.
 
+## Recipients
+
+A **recipient** is one of the companies or persons this archive is for; the *correspondent* of a document is the other side. Several of them share one
+MatPaper: two companies and the household, each with its own tags, filter, sums and folders.
+
+Administrators set them up under *Recipients* in the menu (everybody else sees the list):
+
+- **General**: name, company or person, address (street, ZIP and town on lines of their own), notes.
+- **Recognition**: other names, VAT IDs, tax numbers, IBANs, customer numbers and mail addresses, one per line. A mail entry is a whole
+  address or a domain (`@firma-a.example`). VAT ID, tax number, IBAN and mail address belong to one recipient only.
+- **Presets**: the tags, the project and the storage location a new document of this recipient gets.
+
+Which of them a document is for is taken from the first of these that says it: the import rule or a person, the buyer of an e-invoice, the address the
+mail went to, the marks in the text, name and address in the address field, the name in the text, what was confirmed for documents like it. When two
+recipients fit equally well it stays empty. A letter the recipient wrote itself gets it as well, with the addressee as the correspondent.
+
+What was recognised is a suggestion until the document is confirmed. Presets only fill what is empty and go again when another recipient is chosen in the
+inbox. For documents already in the archive the list of recipients offers **Assign**: it looks for the recipient in the background, sets it (with its tags)
+where it is sure, and changes nothing else.
+
+The recipient is a filter of the document list, a column of the CSV table, a preset of import tasks and groups, a filter of export tasks, a field of the
+metadata files and the API, and a placeholder of path templates: `{Recipient}/{Year}/{Correspondent}/{Title}{Ext}`.
+
 ## Data
 
 Application data (config, data-protection keys, thumbnails) is persisted in the `/data`
@@ -286,11 +312,24 @@ still exists.
 a local folder (such as the `/storage` volume or a mounted share), an SMB/CIFS share reached
 over the network, or a Google Drive / OneDrive folder — the last two through a saved
 [connection](#connections-and-oauth). Files are placed by the location's
-path template, e.g. `{Correspondent}/{Year}/{DocumentType}/{Date} {Title}{Ext}`. Import
+path template, e.g. `{Correspondent}/{Year}/{DocumentType}/{Date} {Title}{Ext}` (table below). Import
 tasks that skip the inbox file directly into their configured location. The search icon on
 a location looks through it for files MatPaper does not know yet; which extensions it picks
 up, who owns the finds, whether they go to the common area and how often the search runs is
 configured per location.
+
+| Placeholder | Value | Without one |
+|---|---|---|
+| `{Recipient}` | for whom the document is | `Ohne Empfänger` / `No recipient` |
+| `{Correspondent}` | the correspondent | `Unsortiert` / `Unsorted` |
+| `{DocumentType}` | the document type | `Ohne Typ` / `Unfiled` |
+| `{Title}` | the title | `Ohne Titel` / `Untitled` |
+| `{Date}`, `{Year}`, `{Month}` | document date (`2026-06-05`, `2026`, `06`) | the date of the file, else the day it was added |
+| `{Asn}` | the archive number | nothing |
+| `{Id}`, `{Token}` | the document's own id, short (8 characters) or whole | |
+| `{Ext}` | the extension with its dot | |
+
+The words for a missing value follow the default language of the instance.
 
 **What an import remembers.** An import task does not read everything again on every run.
 IMAP tasks store the folder's position (UIDVALIDITY and the highest UID handled) and ask the
@@ -308,7 +347,7 @@ what the filters would catch.
 
 **Adding files.** Drop files anywhere in the app - on any page - and they go to your inbox in the
 background; a small panel shows the progress and what became of each file (a folder is read, too). On
-the *Add document* page the files join the list there, where title, correspondent, type, project and
+the *Add document* page the files join the list there, where title, correspondent, recipient, type, project and
 tags can be set first. PDFs, images (PNG, JPEG, TIFF, BMP, WebP) and XML (XRechnung) are documents; a
 **ZIP archive** is opened and each PDF, image and XML in it becomes a document of its own (folders,
 hidden files and other types are left out; archives inside an archive are opened one level deep; the
@@ -355,18 +394,17 @@ amount.
 **Sums and export.** Above the document list stand the sums of everything the filter finds (not just the page): gross per currency,
 net and VAT when every document has them, and how many documents have no amount, with a link to them. *Export (ZIP)* gives the files of
 all these documents (named `2025-03-14 Stadtwerke - Stromabrechnung.pdf`), the XML of e-invoices and a table `Übersicht.csv` with
-date, correspondent, title, type, invoice number, amounts, due date, tags and the sums at the end (German: `;` and decimal comma, so a
+date, correspondent, title, type, invoice number, amounts, due date, tags, recipient and the sums at the end (German: `;` and decimal comma, so a
 spreadsheet opens it as it is); *Table (CSV)* gives the table alone. So "everything of correspondent X in 2025, with the total, for the
 tax adviser" is a filter and one click. At most 2000 documents go into one ZIP.
 
 **Metadata files.** A storage location can write a `{file}.matpaper.json` next to every filed
 document (System → Storage locations → *Write metadata files*). It holds title, date, type,
-correspondent, project, tags, invoice data and the review state - by name, not by id. Whatever
+correspondent, recipient, project, tags, invoice data and the review state - by name, not by id. Whatever
 moves, renames or deletes the document takes this file and an `.xml` companion along. Import tasks
 (folder, SMB) and the storage search read the file back, so pointing MatPaper at an archive restores
-everything it knew; missing types, correspondents and tags are created by name. Empty folder
-placeholders follow the instance language (*Unsortiert* / *Ohne Typ* / *Ohne Titel* or *Unsorted* /
-*Unfiled* / *Untitled*).
+everything it knew; missing types, correspondents and tags are created by name, a
+recipient or project is only taken when it exists. What another program added to the file is kept.
 
 ## Connections and OAuth
 
@@ -490,7 +528,7 @@ only its SHA-256 is kept; read only, or *may write*; revocable; the list shows w
 person sees.
 
 - **`/api/v1`** ([docs/API.md](docs/API.md), OpenAPI at `/api/v1/openapi.json`): documents with their invoice data and the filters of
-  the document list (correspondents, types, tags and projects also **by name**), sums per currency, the export as ZIP or CSV, the file
+  the document list (correspondents, recipients, types, tags and projects also **by name**), sums per currency, the export as ZIP or CSV, the file
   and the XML of a document, changing amounts and tags, adding documents; the master data. For a full client (ThixPaper) also the lists
   as the browser shows them and what left them, the inbox (confirm into a location, ignore, analyse, suggestions), delete and block, the
   bin, the names with all their fields, public links and the archive numbers – always with the rules of the pages. The document also

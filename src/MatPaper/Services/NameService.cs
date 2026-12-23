@@ -1,4 +1,5 @@
 using MatPaper.Data;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
 
@@ -44,8 +45,9 @@ public sealed record NameInput
 /// The names documents are filed by – correspondents, tags, document types, projects – made, changed and deleted with the rules of their pages, for the pages
 /// and the API alike: a name is required and unique (projects: per owner); correspondents and tags are anybody's, document types are the administrators'
 /// (System), a project is its owner's (and the administrators'). Deleting is the soft delete of the pages; a rename keeps the documents (they point at the id).
+/// The documents in the inbox are recognised again with another correspondent or type.
 /// </summary>
-public sealed class NameService(AppDbContext db, CurrentUser user, IStringLocalizer<SharedResource> l)
+public sealed class NameService(AppDbContext db, CurrentUser user, RecognitionJobs jobs, IStringLocalizer<SharedResource> l)
 {
     public const string DefaultColor = "#808080";
 
@@ -84,6 +86,7 @@ public sealed class NameService(AppDbContext db, CurrentUser user, IStringLocali
         entry.Notes = Optional(input.Notes, entry.Notes);
         entry.UpdateState = Stamp(entry);
         await db.SaveChangesAsync(ct);
+        await jobs.QueueOpenAsync(ct);
         return NameOutcome<Correspondent>.Ok(entry);
     }
 
@@ -153,6 +156,7 @@ public sealed class NameService(AppDbContext db, CurrentUser user, IStringLocali
         entry.MatchPattern = Optional(input.MatchPattern, entry.MatchPattern);
         entry.UpdateState = Stamp(entry);
         await db.SaveChangesAsync(ct);
+        await jobs.QueueOpenAsync(ct);
         return NameOutcome<DocumentType>.Ok(entry);
     }
 
@@ -260,6 +264,11 @@ public sealed class NameService(AppDbContext db, CurrentUser user, IStringLocali
         entry.UpdateDate = DateTime.UtcNow;
         entry.UpdateUserId = user.UserId;
         await db.SaveChangesAsync(ct);
+        if (entry is Correspondent or DocumentType)
+        {
+            await jobs.QueueOpenAsync(ct);
+        }
+
         return null;
     }
 

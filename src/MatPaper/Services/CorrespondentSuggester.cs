@@ -9,9 +9,13 @@ namespace MatPaper.Services;
 /// </summary>
 public static class CorrespondentSuggester
 {
-    private static readonly Regex LegalForm = new(
-        @"\b(GmbH(\s*&\s*Co\.?\s*KG)?|mbH|AG|SE|UG(\s*\(haftungsbeschr[aä]nkt\))?|KGaA|KG|OHG|GbR|e\.\s?V\.?|eG|Ltd\.?|LLC|Inc\.?|S\.A\.|B\.V\.|N\.V\.)(?![\p{L}])",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private const string LegalForms = @"\b(GmbH(\s*&\s*Co\.?\s*KG)?|mbH|AG|SE|UG(\s*\(haftungsbeschr[aä]nkt\))?|KGaA|KG|OHG|GbR|e\.\s?V\.?|e\.\s?K\.|eG|Ltd\.?|LLC|Inc\.?|S\.A\.|B\.V\.|N\.V\.)(?![\p{L}])";
+
+    /// <summary>In a name somebody typed, in any case.</summary>
+    private static readonly Regex LegalForm = new(LegalForms, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>In a line of a text the short ones only as they are written: "12 kg" is a weight and "Lager, 1. EG" a floor.</summary>
+    private static readonly Regex LegalFormInText = new(LegalForms.Replace("GmbH(", "(?i:GmbH)(").Replace("|mbH|", "|(?i:mbH)|"), RegexOptions.Compiled);
 
     private static readonly Regex Separator = new(@"\s[·|•–—]\s|\s-\s|,\s*(?=\p{L}.*\d)|\s{3,}", RegexOptions.Compiled);
     private static readonly Regex Domain = new(@"(?:www\.|@)([a-z0-9][a-z0-9-]{1,40})\.(?:de|com|net|org|eu|at|ch|info|io)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -47,13 +51,13 @@ public static class CorrespondentSuggester
         // 1) A line with a company form, nearest the top of the page first.
         foreach (var line in lines.Take(30))
         {
-            var match = LegalForm.Match(line);
+            var match = LegalFormInText.Match(line);
             if (!match.Success) { continue; }
 
             // Keep the name up to and including the form; drop address pieces that follow.
             var head = line[..(match.Index + match.Length)];
             var parts = Separator.Split(head);
-            var name = parts.LastOrDefault(p => LegalForm.IsMatch(p)) ?? head;
+            var name = parts.LastOrDefault(p => LegalFormInText.IsMatch(p)) ?? head;
             Add(name);
         }
 

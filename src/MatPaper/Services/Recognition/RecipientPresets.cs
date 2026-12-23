@@ -11,9 +11,10 @@ public sealed class RecipientPresets(AppDbContext db)
 {
     /// <summary>
     /// Gives the tracked <paramref name="document"/> (its DocumentTags loaded) the presets of <paramref name="recipientId"/> and takes back those of any other
-    /// recipient. Changes the document and <paramref name="notes"/>; the caller saves both.
+    /// recipient. Changes the document and <paramref name="notes"/>; the caller saves both. <paramref name="tagsOnly"/>: a document of the archive keeps its
+    /// project and its place.
     /// </summary>
-    public async Task ApplyAsync(Document document, long? recipientId, RecognitionNotes notes, long? actingUserId, CancellationToken ct)
+    public async Task ApplyAsync(Document document, long? recipientId, RecognitionNotes notes, long? actingUserId, CancellationToken ct, bool tagsOnly = false)
     {
         TakeBack(document, recipientId, notes);
 
@@ -35,6 +36,11 @@ public sealed class RecipientPresets(AppDbContext db)
                 document.DocumentTags.Add(new DocumentTag { DocumentId = document.Id, TagId = tagId, CreateDate = now, UpdateDate = now, CreateUserId = actingUserId, UpdateUserId = actingUserId });
                 notes.Set(RecognitionField.Tag(tagId), note);
             }
+        }
+
+        if (tagsOnly)
+        {
+            return;
         }
 
         // A project shows the document to everybody it is shared with: only one the owner of the document may see.

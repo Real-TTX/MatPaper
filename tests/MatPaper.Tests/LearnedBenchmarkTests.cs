@@ -10,8 +10,8 @@ namespace MatPaper.Tests;
 /// <summary>
 /// How well the learning of the inbox does on an invented household's mail (<see cref="SyntheticLetters"/>): how often a new letter of
 /// a known sender gets its correspondent (hit), the wrong one (wrong) or none (silent), and how often a letter of a sender never seen
-/// before gets one anyway (false alarm). The guard test keeps the limits in use at least as good as measured (docs/LEARNING.md); the
-/// sweep, which tries other limits and writes the tables of docs/LEARNING.md, runs only on request:
+/// before gets one anyway (false alarm). The guard test keeps the limits in use at least as good as measured (docs/RECOGNITION.md); the
+/// sweep, which tries other limits and writes the tables of docs/RECOGNITION.md, runs only on request:
 /// <c>MATPAPER_LEARNED_BENCH=report.md dotnet test --filter LearnedBenchmark</c>.
 /// </summary>
 public sealed class LearnedBenchmarkTests(ITestOutputHelper output)
@@ -114,7 +114,7 @@ public sealed class LearnedBenchmarkTests(ITestOutputHelper output)
     private static Outcome Run(LearnedThresholds limits, int? perSender, IEnumerable<int> seeds, Func<Probe, bool>? where = null)
         => seeds.Select(s => Evaluate(Build(s * 101 + (perSender ?? 0), perSender), limits, where)).Aggregate(Outcome.Zero, (a, b) => a + b);
 
-    /// <summary>The limits in use stay as good as measured (docs/LEARNING.md): few mistakes, and most letters of a known sender found.</summary>
+    /// <summary>The limits in use stay as good as measured (docs/RECOGNITION.md): few mistakes, and most letters of a known sender found.</summary>
     [Fact]
     public void The_limits_in_use_keep_their_measured_quality()
     {
@@ -150,7 +150,7 @@ public sealed class LearnedBenchmarkTests(ITestOutputHelper output)
         }
     }
 
-    /// <summary>The sweep behind docs/LEARNING.md: every combination of limits on every archive size, written as Markdown.</summary>
+    /// <summary>The sweep behind docs/RECOGNITION.md: every combination of limits on every archive size, written as Markdown.</summary>
     [Fact]
     public void Sweep()
     {

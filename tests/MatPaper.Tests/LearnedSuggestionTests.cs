@@ -301,10 +301,127 @@ public sealed class LearnedSuggestionTests
     {
         var terms = DocumentFingerprint.From("Rechnung 1234567801 vom 03.07.2026 über 44,95 € MagentaHeim L").Terms;
 
-        Assert.Contains("rechnung", terms);
-        Assert.Contains("magentaheim", terms);
-        Assert.DoesNotContain("1234567801", terms);
-        Assert.DoesNotContain("2026", terms);
-        Assert.DoesNotContain("rechnung vom", terms);
+        Assert.Contains(DocumentFingerprint.Term("rechnung"), terms);
+        Assert.Contains(DocumentFingerprint.Term("magentaheim"), terms);
+        Assert.DoesNotContain(DocumentFingerprint.Term("1234567801"), terms);
+        Assert.DoesNotContain(DocumentFingerprint.Term("2026"), terms);
+        Assert.DoesNotContain(DocumentFingerprint.Term("rechnung vom"), terms);
+    }
+
+    [Fact]
+    public void One_letter_filed_by_mistake_does_not_take_the_identifiers_away()
+    {
+        var archive = Enumerable.Range(1, 5).Select(m => Learned(TelcoId, Telco(m, 44.95m, "B-" + m))).ToList();
+        archive.Add(Learned(PowerId, Power(1, 120m, "S-1")));
+        archive.Add(Learned(PowerId, Telco(6, 44.95m, "B-6"))); // the mistake
+
+        // a letter of another kind: only the VAT id and the domain tell the sender
+        var match = new LearnedIndex(archive).Match(DocumentFingerprint.From("Kündigungsbestätigung\nwww.fernsprech.de\nUSt-IdNr. DE 811 222 333"));
+        Assert.Equal(TelcoId, match?.CorrespondentId);
+        Assert.Equal(["vat", "web"], match!.KeyKinds!.Order());
+    }
+
+    [Fact]
+    public void What_others_filed_does_not_take_an_identifier_away()
+    {
+        // somebody else keeps the same sender under another name
+        var archive = new List<LearnedEntry> { Learned(TelcoId, Telco(1, 44.95m, "B-1"), owner: 1), Learned(PowerId, Telco(2, 44.95m, "B-2"), owner: 2) };
+        var match = new LearnedIndex(archive).Match(DocumentFingerprint.From("Kündigungsbestätigung\nwww.fernsprech.de\nUSt-IdNr. DE 811 222 333"), e => e.OwnerId == 1);
+        Assert.Equal(TelcoId, match?.CorrespondentId);
+    }
+
+    [Fact]
+    public void The_marks_of_a_recipient_are_no_identifiers_of_a_sender()
+    {
+        // so far only one sender takes the money from the own account
+        var archive = new[] { Learned(PowerId, Power(1, 120m, "S-1")) };
+        var letter = DocumentFingerprint.From($"Fitness Beispiel\nWir buchen von Ihrem Konto {OwnIban} ab.");
+        Assert.Equal(["iban"], new LearnedIndex(archive).Rank(letter)[0].KeyKinds);
+        Assert.Empty(new LearnedIndex(archive, ownKeys: new HashSet<string> { "iban:" + OwnIban.Replace(" ", string.Empty) }).Rank(letter).SelectMany(c => c.KeyKinds));
+    }
+
+    [Fact]
+    public void The_type_of_most_close_twins_wins_over_one_wrong_one()
+    {
+        var archive = Enumerable.Range(1, 4).Select(m => Learned(TelcoId, Telco(m, 44.95m, "B-" + m))).ToList();
+        archive.Add(Learned(TelcoId, Telco(5, 44.95m, "B-5"), type: 99));
+        Assert.Equal(InvoiceType, new LearnedIndex(archive).Match(DocumentFingerprint.From(Telco(5, 44.95m, "B-5b")))?.DocumentTypeId);
+    }
+
+    // ----- for whom, tags and project ---------------------------------------------------------------------
+
+    private const long CompanyA = 71;
+    private const long Household = 72;
+
+    private static LearnedEntry For(long recipient, long correspondent, string text, long? project = null, params long[] tags)
+        => Learned(correspondent, text) with { RecipientId = recipient, ProjectId = project, TagIds = tags };
+
+    [Fact]
+    public void A_customer_number_that_always_went_to_one_recipient_tells_it()
+    {
+        var index = new LearnedIndex([For(CompanyA, TelcoId, "Fernsprech\nKundennummer 4711 2345 67"), For(Household, TelcoId, "Fernsprech\nKundennummer 9988 7766 55")]);
+        var match = index.MatchRecipient(DocumentFingerprint.From("Neue Tarife\nKundennummer 9988 7766 55"), TelcoId);
+        Assert.Equal((Household, 1, "ref", false), (match!.RecipientId, match.Supporting, Assert.Single(match.KeyKinds), match.IsHabit));
+        Assert.True(match.Confidence >= LearnedRecipientMatch.High);
+    }
+
+    [Fact]
+    public void An_account_is_the_recipients_only_when_several_senders_used_it()
+    {
+        var letter = DocumentFingerprint.From($"Fitness Beispiel\nEinzug von {OwnIban}");
+        Assert.Null(new LearnedIndex([For(Household, TelcoId, "Fernsprech\nEinzug von " + OwnIban)]).MatchRecipient(letter, null));
+
+        var two = new List<LearnedEntry> { For(Household, TelcoId, "Fernsprech\nEinzug von " + OwnIban), For(Household, PowerId, "Stadtwerke\nEinzug von " + OwnIban) };
+        Assert.Equal(Household, new LearnedIndex(two).MatchRecipient(letter, null)?.RecipientId);
+
+        // it paid for both already: then it tells nothing
+        two.Add(For(CompanyA, InsuranceId, "Versicherung\nEinzug von " + OwnIban));
+        Assert.Null(new LearnedIndex(two).MatchRecipient(letter, null));
+    }
+
+    [Fact]
+    public void The_lines_of_the_address_field_tell_when_several_senders_wrote_there()
+    {
+        static string To(string sender, string name) => $"{sender} · Am Markt 1 · 50667 Köln\n{name}\nLindenweg 12\n50667 Köln\n\nBetreff\n";
+        var archive = new List<LearnedEntry>
+        {
+            For(CompanyA, TelcoId, To("Fernsprech", "Firma Alpha Handel")), For(CompanyA, PowerId, To("Stadtwerke", "Firma Alpha Handel")),
+            For(Household, TelcoId, To("Fernsprech", "Herrn Max Mustermann")), For(Household, InsuranceId, To("Versicherung", "Max Mustermann")),
+        };
+        var index = new LearnedIndex(archive);
+        Assert.Equal(CompanyA, index.MatchRecipient(DocumentFingerprint.From(To("Neu GmbH", "Firma Alpha Handel")), null)?.RecipientId);
+        Assert.Equal(Household, index.MatchRecipient(DocumentFingerprint.From(To("Neu GmbH", "Frau\nMax Mustermann")), null)?.RecipientId);
+
+        // the street alone is the one of both
+        Assert.Null(index.MatchRecipient(DocumentFingerprint.From(To("Neu GmbH", "Beate Beispiel")), null));
+    }
+
+    [Fact]
+    public void The_habit_of_a_correspondent_is_the_last_hint()
+    {
+        var archive = Enumerable.Range(1, 3).Select(m => For(CompanyA, TelcoId, "Fernsprech Schreiben " + m)).ToList();
+        var letter = DocumentFingerprint.From("Fernsprech\nNeue Bedingungen");
+        Assert.True(new LearnedIndex(archive).MatchRecipient(letter, TelcoId) is { RecipientId: CompanyA, IsHabit: true, Supporting: 3 });
+        Assert.Null(new LearnedIndex(archive).MatchRecipient(letter, PowerId));
+        Assert.Null(new LearnedIndex(archive.Take(2)).MatchRecipient(letter, TelcoId));
+        archive.Add(For(Household, TelcoId, "Fernsprech Schreiben 4"));
+        Assert.Null(new LearnedIndex(archive).MatchRecipient(letter, TelcoId));
+    }
+
+    [Fact]
+    public void Tags_most_have_and_the_project_of_the_last_three_are_learned()
+    {
+        var archive = new List<LearnedEntry>
+        {
+            For(CompanyA, TelcoId, Telco(1, 44.95m, "1"), 5, 100, 101), For(CompanyA, TelcoId, Telco(2, 44.95m, "2"), 6, 100), For(CompanyA, TelcoId, Telco(3, 44.95m, "3"), 6, 100),
+            For(CompanyA, TelcoId, Telco(4, 44.95m, "4"), 6, 102),
+        };
+        var labels = new LearnedIndex(archive).Labels(TelcoId, InvoiceType, CompanyA);
+        var tag = Assert.Single(labels.Tags);
+        Assert.Equal((100, 3, 6, 3), (tag.TagId, tag.Count, labels.ProjectId, labels.ProjectCount));
+
+        // another type or another recipient: nothing is known
+        Assert.Same(LearnedLabels.None, new LearnedIndex(archive).Labels(TelcoId, 99, CompanyA));
+        Assert.Same(LearnedLabels.None, new LearnedIndex(archive).Labels(TelcoId, InvoiceType, Household));
     }
 }

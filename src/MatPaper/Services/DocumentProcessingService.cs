@@ -1,34 +1,23 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
 using MatPaper.Data;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
 
 /// <summary>
-/// Background worker that processes queued documents: text extraction / OCR, thumbnail
-/// generation, correspondent auto-assignment and a document-date heuristic. On startup it
-/// re-enqueues every pending document so processing survives restarts. A single document
-/// failure never kills the loop.
+/// Background worker, one document at a time: reads the text of new documents (text extraction / OCR, thumbnail) and has their fields recognised, and in between,
+/// whenever no new document waits, recognises the fields of known documents again (<see cref="RecognitionJobs"/>). On startup it takes up again what was
+/// pending, so processing survives restarts. A document that fails never stops the others.
 /// </summary>
 public sealed class DocumentProcessingService : BackgroundService
 {
-    private static readonly TimeSpan DateMatchTimeout = TimeSpan.FromSeconds(1);
-
-    // dd.MM.yyyy or d.M.yyyy, and yyyy-MM-dd.
-    private static readonly Regex DateRegex = new(
-        @"\b(\d{1,2}\.\d{1,2}\.\d{4}|\d{4}-\d{2}-\d{2})\b",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant,
-        DateMatchTimeout);
-
-    private static readonly string[] DateFormats =
-    {
-        "dd.MM.yyyy", "d.M.yyyy", "yyyy-MM-dd"
-    };
-
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly DocumentProcessingQueue _queue;
     private readonly ILogger<DocumentProcessingService> _logger;
+
+    // the documents to recognise again, each once: saving a recipient three times in a row queues the whole inbox three times
+    private readonly Queue<long> _again = new();
+    private readonly HashSet<long> _isWaiting = [];
 
     public DocumentProcessingService(
         IServiceScopeFactory scopeFactory,
@@ -44,26 +33,39 @@ public sealed class DocumentProcessingService : BackgroundService
     {
         await RecoverPendingAsync(stoppingToken);
 
-        await foreach (var documentId in _queue.Reader.ReadAllAsync(stoppingToken))
+        Task? moreDocuments = null;
+        Task? moreRecognition = null;
+        try
         {
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                _queue.SetRunning(documentId);
-                await ProcessAsync(documentId, stoppingToken);
+                while (_queue.RecognitionReader.TryRead(out var known))
+                {
+                    if (_isWaiting.Add(known)) { _again.Enqueue(known); }
+                }
+
+                if (_queue.Reader.TryRead(out var documentId))
+                {
+                    await ReadSafelyAsync(documentId, stoppingToken);
+                }
+                else if (_again.TryDequeue(out var again))
+                {
+                    _isWaiting.Remove(again);
+                    await RecogniseSafelyAsync(again, stoppingToken);
+                }
+                else
+                {
+                    moreDocuments ??= _queue.Reader.WaitToReadAsync(stoppingToken).AsTask();
+                    moreRecognition ??= _queue.RecognitionReader.WaitToReadAsync(stoppingToken).AsTask();
+                    await Task.WhenAny(moreDocuments, moreRecognition);
+                    moreDocuments = moreDocuments.IsCompleted ? null : moreDocuments;
+                    moreRecognition = moreRecognition.IsCompleted ? null : moreRecognition;
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unhandled error while processing document {DocumentId}", documentId);
-                await TryMarkFailedAsync(documentId, stoppingToken);
-            }
-            finally
-            {
-                _queue.SetRunning(0);
-            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // MatPaper stops
         }
     }
 
@@ -85,111 +87,111 @@ public sealed class DocumentProcessingService : BackgroundService
                 _queue.Enqueue(id);
             }
 
+            _queue.EnqueueRecognition(RecognitionJobs.Undecided);
             if (pendingIds.Count > 0)
             {
                 _logger.LogInformation("Re-enqueued {Count} pending document(s) after startup", pendingIds.Count);
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to recover pending documents on startup");
         }
     }
 
-    private async Task ProcessAsync(long documentId, CancellationToken ct)
+    // ----- a new document ---------------------------------------------------------------------------------
+
+    private async Task ReadSafelyAsync(long documentId, CancellationToken ct)
+    {
+        try
+        {
+            _queue.SetRunning(documentId);
+            await ReadAsync(documentId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Processing failed for document {DocumentId}", documentId);
+            await TryMarkFailedAsync(documentId, ct);
+        }
+        finally
+        {
+            _queue.SetRunning(0);
+        }
+    }
+
+    private async Task ReadAsync(long documentId, CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var sp = scope.ServiceProvider;
         var db = sp.GetRequiredService<AppDbContext>();
-        var storage = sp.GetRequiredService<DocumentStorageService>();
-        var extractor = sp.GetRequiredService<DocumentTextExtractor>();
-        var thumbnails = sp.GetRequiredService<ThumbnailService>();
 
-        var document = await db.Documents
-            .Include(d => d.StorageLocation)
-            .FirstOrDefaultAsync(d => d.Id == documentId, ct);
+        // Only looked at here: reading takes minutes, and what a person changes meanwhile is theirs (DocumentRecognitionService loads the document again).
+        var document = await db.Documents.AsNoTracking()
+            .Include(d => d.StorageLocation).ThenInclude(l => l!.Connection)
+            .FirstOrDefaultAsync(d => d.Id == documentId && d.UpdateState != UpdateState.Deleted, ct);
+        if (document is null || document.OcrState != OcrState.Pending)
+        {
+            return; // deleted, or queued twice and done
+        }
 
-        if (document is null || document.UpdateState == UpdateState.Deleted)
+        if (!document.IsStaged && document.StorageLocation is null)
+        {
+            _logger.LogWarning("Document {DocumentId} has no storage location; marking failed", documentId);
+            await TryMarkFailedAsync(documentId, ct);
+            return;
+        }
+
+        // Staged and local files are processed in place; SMB files are pulled into a temporary copy that is removed when we're done.
+        using var local = await sp.GetRequiredService<DocumentStorageService>().GetLocalCopyAsync(document, ct);
+        var extension = Path.GetExtension(document.OriginalFileName);
+
+        // A storage search records files without reading them, so the hash is missing. This is the first moment the bytes are on local disk anyway.
+        if (string.IsNullOrEmpty(document.ContentHash) && await IsKnownContentAsync(db, document, local.FilePath, ct))
         {
             return;
         }
 
-        try
+        var reading = await sp.GetRequiredService<DocumentTextExtractor>().ExtractAsync(local.FilePath, extension, ct);
+        var thumbnail = await sp.GetRequiredService<ThumbnailService>().GenerateAsync(document.Token, local.FilePath, extension, ct);
+        if (reading.PageCount < 1 && IsImage(extension))
         {
-            if (!document.IsStaged && document.StorageLocation is null)
-            {
-                _logger.LogWarning("Document {DocumentId} has no storage location; marking failed", documentId);
-                document.OcrState = OcrState.Failed;
-                document.UpdateDate = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-                return;
-            }
-
-            // Staged and local files are processed in place; SMB files are pulled into a
-            // temporary copy that is removed when we're done.
-            using var local = await storage.GetLocalCopyAsync(document, ct);
-            var absolutePath = local.FilePath;
-            var extension = Path.GetExtension(document.OriginalFileName);
-
-            // A storage search records files without reading them, so the hash is missing.
-            // Fill it here — this is the first moment the bytes are on local disk anyway.
-            if (string.IsNullOrEmpty(document.ContentHash))
-            {
-                document.ContentHash = await ComputeHashAsync(absolutePath, ct);
-
-                // Only a document that is still waiting may be waved away automatically —
-                // one the user has already taken into the archive stays there.
-                if (document.ReviewState == ReviewState.Pending && await IsDuplicateAsync(db, document, ct))
-                {
-                    _logger.LogInformation(
-                        "Document {DocumentId} is a duplicate of an existing document; ignoring it.", documentId);
-                    document.ReviewState = ReviewState.Ignored;
-                    document.OcrState = OcrState.Done;
-                    document.UpdateState = UpdateState.Updated;
-                    document.UpdateDate = DateTime.UtcNow;
-                    await db.SaveChangesAsync(ct);
-                    return;
-                }
-            }
-
-            var extraction = await extractor.ExtractAsync(absolutePath, extension, ct);
-            var thumbnail = await thumbnails.GenerateAsync(document.Token, absolutePath, extension, ct);
-
-            document.OcrText = extraction.Text;
-            document.PageCount = Math.Max(extraction.PageCount, IsImage(extension) ? 1 : extraction.PageCount);
-            if (document.PageCount < 1 && IsImage(extension))
-            {
-                document.PageCount = 1;
-            }
-
-            document.ThumbnailPath = thumbnail;
-            document.OcrState = OcrState.Done;
-
-            var analysis = sp.GetRequiredService<DocumentAnalysisService>();
-            await analysis.AnalyzeAsync(document, new AnalysisOptions(), actingUserId: null, ct);
-
-            // What the analysis found may change the path the template gives a filed document.
-            document.UpdateDate = DateTime.UtcNow;
-            await sp.GetRequiredService<DocumentFilingService>().RefileAndSaveAsync(document, ct);
+            reading.PageCount = 1;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+
+        await sp.GetRequiredService<DocumentRecognitionService>().ApplyReadingAsync(documentId, reading, thumbnail, local.FilePath, ct);
+    }
+
+    /// <summary>
+    /// Notes the hash of a found file. True when the same content already exists for this owner (or in the common area) and the document still waits: then it is
+    /// waved away without reading it. One the user has already taken into the archive stays there.
+    /// </summary>
+    private async Task<bool> IsKnownContentAsync(AppDbContext db, Document document, string filePath, CancellationToken ct)
+    {
+        var hash = await ComputeHashAsync(filePath, ct);
+        await db.Documents.Where(d => d.Id == document.Id).ExecuteUpdateAsync(s => s.SetProperty(d => d.ContentHash, hash), ct);
+
+        var isKnown = await db.Documents.AnyAsync(d =>
+            d.Id != document.Id
+            && d.ContentHash == hash
+            && d.UpdateState != UpdateState.Deleted
+            && d.ReviewState != ReviewState.Ignored
+            && (d.OwnerId == document.OwnerId || d.IsCommon), ct);
+        if (!isKnown)
         {
-            throw;
+            return false;
         }
-        catch (Exception ex)
+
+        var ignored = await db.Documents.Where(d => d.Id == document.Id && d.ReviewState == ReviewState.Pending).ExecuteUpdateAsync(s => s
+            .SetProperty(d => d.ReviewState, ReviewState.Ignored)
+            .SetProperty(d => d.OcrState, OcrState.Done)
+            .SetProperty(d => d.UpdateState, UpdateState.Updated)
+            .SetProperty(d => d.UpdateDate, DateTime.UtcNow), ct);
+        if (ignored > 0)
         {
-            _logger.LogError(ex, "Processing failed for document {DocumentId}", documentId);
-            try
-            {
-                document.OcrState = OcrState.Failed;
-                document.UpdateDate = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-            }
-            catch (Exception saveEx)
-            {
-                _logger.LogError(saveEx, "Failed to persist failure state for document {DocumentId}", documentId);
-            }
+            _logger.LogInformation("Document {DocumentId} is a duplicate of an existing document; ignoring it.", document.Id);
         }
+
+        return ignored > 0;
     }
 
     private static async Task<string> ComputeHashAsync(string filePath, CancellationToken ct)
@@ -200,135 +202,43 @@ public sealed class DocumentProcessingService : BackgroundService
         return Convert.ToHexStringLower(hash);
     }
 
-    /// <summary>
-    /// True when the same content already exists for this owner (or in the common area).
-    /// Found files are checked here rather than during the search, which never reads bytes.
-    /// </summary>
-    private static Task<bool> IsDuplicateAsync(AppDbContext db, Document document, CancellationToken ct)
-        => db.Documents.AnyAsync(d =>
-            d.Id != document.Id
-            && d.ContentHash == document.ContentHash
-            && d.UpdateState != UpdateState.Deleted
-            && d.ReviewState != ReviewState.Ignored
-            && (d.OwnerId == document.OwnerId || d.IsCommon), ct);
-
-    private async Task AutoAssignCorrespondentAsync(AppDbContext db, Document document, CancellationToken ct)
-    {
-        if (document.CorrespondentId is not null)
-        {
-            return;
-        }
-
-        var candidates = await db.Correspondents
-            .AsNoTracking()
-            .Where(c => c.UpdateState != UpdateState.Deleted && c.MatchPattern != null && c.MatchPattern != "")
-            .OrderBy(c => c.Id)
-            .Select(c => new { c.Id, c.MatchPattern })
-            .ToListAsync(ct);
-
-        if (candidates.Count == 0)
-        {
-            return;
-        }
-
-        var haystack = (document.Title ?? string.Empty) + "\n" + (document.OcrText ?? string.Empty);
-
-        foreach (var candidate in candidates)
-        {
-            var pattern = candidate.MatchPattern!;
-            if (Matches(haystack, pattern))
-            {
-                document.CorrespondentId = candidate.Id;
-                return;
-            }
-        }
-    }
-
-    private static bool Matches(string haystack, string pattern)
-    {
-        try
-        {
-            return Regex.IsMatch(
-                haystack,
-                pattern,
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(1));
-        }
-        catch (ArgumentException)
-        {
-            // Invalid regex -> fall back to a case-insensitive substring test.
-            return haystack.Contains(pattern, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
-
-    private static void ApplyDateHeuristic(Document document)
-    {
-        if (document.DocumentDate is not null)
-        {
-            return;
-        }
-
-        var text = (document.Title ?? string.Empty) + "\n" + (document.OcrText ?? string.Empty);
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        MatchCollection matches;
-        try
-        {
-            matches = DateRegex.Matches(text);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return;
-        }
-
-        foreach (Match match in matches)
-        {
-            if (DateTime.TryParseExact(
-                    match.Value,
-                    DateFormats,
-                    CultureInfo.InvariantCulture,
-                    DateTimeStyles.None,
-                    out var parsed))
-            {
-                if (parsed.Year is >= 1900 and <= 2100)
-                {
-                    document.DocumentDate = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Utc);
-                    return;
-                }
-            }
-        }
-    }
-
+    /// <summary>In a scope of its own and without loading the document: what made it fail may be the document itself. A text it had stays.</summary>
     private async Task TryMarkFailedAsync(long documentId, CancellationToken ct)
     {
         try
         {
             using var scope = _scopeFactory.CreateScope();
-            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            var document = await db.Documents.FirstOrDefaultAsync(d => d.Id == documentId, ct);
-            if (document is not null && document.UpdateState != UpdateState.Deleted)
-            {
-                document.OcrState = OcrState.Failed;
-                document.UpdateDate = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
-            }
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().Documents
+                .Where(d => d.Id == documentId && d.OcrState == OcrState.Pending && d.UpdateState != UpdateState.Deleted)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.OcrState, OcrState.Failed).SetProperty(d => d.UpdateDate, DateTime.UtcNow), ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to mark document {DocumentId} as failed", documentId);
         }
     }
 
-    private static bool IsImage(string extension)
+    private static bool IsImage(string? extension)
+        => (extension ?? string.Empty).Trim().ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".tif" or ".tiff" or ".bmp" or ".webp";
+
+    // ----- a known one again ------------------------------------------------------------------------------
+
+    private async Task RecogniseSafelyAsync(long documentId, CancellationToken ct)
     {
-        var ext = (extension ?? string.Empty).Trim().ToLowerInvariant();
-        return ext is ".png" or ".jpg" or ".jpeg" or ".tif" or ".tiff" or ".bmp" or ".webp";
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            if (documentId == RecognitionJobs.Undecided)
+            {
+                await scope.ServiceProvider.GetRequiredService<RecognitionJobs>().QueueUndecidedAsync(ct);
+                return;
+            }
+
+            await scope.ServiceProvider.GetRequiredService<DocumentRecognitionService>().RecogniseAsync(documentId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "The fields of document {DocumentId} could not be recognised again", documentId);
+        }
     }
 }

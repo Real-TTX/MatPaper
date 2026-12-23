@@ -1,44 +1,69 @@
-using System.Text.RegularExpressions;
+using System.Globalization;
 using MatPaper.Data;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatPaper.Services;
 
 public sealed class AnalysisOptions
 {
-    /// <summary>Overwrite fields that already have a value (default: only fill empty fields).</summary>
+    /// <summary>Overwrite fields that already have a value, a person's as well (default: only empty fields and values the recognition found itself).</summary>
     public bool Overwrite { get; init; }
 
-    /// <summary>Create a correspondent from a structured e-invoice seller when none matches.</summary>
+    /// <summary>Create a correspondent from the other party of an e-invoice when none matches.</summary>
     public bool CreateMissingCorrespondents { get; init; } = true;
+
+    /// <summary>A copy of the file the caller has open anyway, so it is not fetched from its storage a second time.</summary>
+    public string? LocalFile { get; init; }
+
+    /// <summary>Recognise again from what is stored (the text, the data of the e-invoice): no file is read and no correspondent created.</summary>
+    public bool StoredOnly { get; init; }
+
+    /// <summary>A document of the archive: only its recipient and the tags of that recipient, and only when it is sure.</summary>
+    public bool RecipientOnly { get; init; }
 }
 
-public sealed record AnalysisResult(
-    bool UsedInvoiceData,
-    bool ChangedType,
-    bool ChangedCorrespondent,
-    bool ChangedDate,
-    bool ChangedInvoiceNumber)
+/// <summary>What an analysis changed: the fields (<see cref="RecognitionField"/>) with another value than before.</summary>
+public sealed record AnalysisResult(bool UsedInvoiceData, IReadOnlySet<string> Changed)
 {
-    public bool AnythingChanged => ChangedType || ChangedCorrespondent || ChangedDate || ChangedInvoiceNumber;
+    /// <summary>The document is an e-invoice whose data could not be read (file missing, storage offline): nothing was changed, its text would only be guessed at.</summary>
+    public bool FileUnreadable { get; init; }
+
+    /// <summary>The data an e-invoice brings besides the fields (buyer, VAT id and account of the seller) changed.</summary>
+    public bool ChangedFacts { get; init; }
+
+    public bool ChangedRecipient => Changed.Contains(RecognitionField.Recipient);
+    public bool ChangedType => Changed.Contains(RecognitionField.Type);
+    public bool ChangedCorrespondent => Changed.Contains(RecognitionField.Correspondent);
+    public bool ChangedDate => Changed.Contains(RecognitionField.Date);
+    public bool ChangedInvoiceNumber => Changed.Contains(RecognitionField.Number);
+    public bool AnythingChanged => ChangedFacts || Changed.Count > 0;
 }
 
 /// <summary>
-/// Auto-assigns a document's type, correspondent and date. Structured e-invoice data
-/// (XRechnung / ZUGFeRD) takes priority; otherwise falls back to keyword/regex matching
-/// against the title + OCR text (Correspondent.MatchPattern and DocumentType.MatchPattern)
-/// and a date heuristic. Mutates the tracked <see cref="Document"/>; the caller saves.
+/// Fills the fields of a document, one after the other, each with a note that says why (<see cref="RecognitionNotes"/>): what an e-invoice says, for whom the
+/// document is, from whom, what it is, its date, amounts and numbers, tags and project, and what its recipient brings along. The readers recognise
+/// (<see cref="RecipientReader"/>, <see cref="CorrespondentReader"/> …), the learning (<see cref="LearnedSuggestions"/>) adds what a person decided for
+/// documents like it, <see cref="RecognitionWriter"/> keeps what a person or the import decided. Changes the tracked document; the caller saves.
 /// </summary>
 public sealed class DocumentAnalysisService
 {
-    private static readonly Regex DateRegex = new(
-        @"\b(\d{4})-(\d{2})-(\d{2})\b|\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b",
-        RegexOptions.Compiled);
+    private static readonly IReadOnlySet<string> Nothing = new HashSet<string>();
+
+    // The document types whose total is worth reading; a statement or a contract also has sums in it, but none that is "the amount" of the document.
+    private static readonly string[] MoneyWords =
+    [
+        "rechnung", "angebot", "auftragsbestätigung", "gutschrift", "mahnung", "zahlungserinnerung", "quittung", "beleg", "kassenbon", "kostenvoranschlag",
+        "invoice", "quote", "offer", "order confirmation", "credit note", "reminder", "receipt",
+    ];
+
+    private static readonly string[] CreditWords = ["gutschrift", "credit note"];
 
     private readonly AppDbContext _db;
     private readonly DocumentStorageService _storage;
     private readonly InvoiceDataExtractor _invoices;
     private readonly LearnedSuggestions _learned;
+    private readonly RecipientPresets _presets;
     private readonly ILogger<DocumentAnalysisService> _logger;
 
     public DocumentAnalysisService(
@@ -46,555 +71,710 @@ public sealed class DocumentAnalysisService
         DocumentStorageService storage,
         InvoiceDataExtractor invoices,
         LearnedSuggestions learned,
+        RecipientPresets presets,
         ILogger<DocumentAnalysisService> logger)
     {
         _db = db;
         _storage = storage;
         _invoices = invoices;
         _learned = learned;
+        _presets = presets;
         _logger = logger;
     }
 
-    public async Task<AnalysisResult> AnalyzeAsync(
-        Document document, AnalysisOptions options, long? actingUserId, CancellationToken ct)
+    public async Task<AnalysisResult> AnalyzeAsync(Document document, AnalysisOptions options, long? actingUserId, CancellationToken ct)
     {
-        var invoice = await TryExtractInvoiceAsync(document, ct);
-        var matchText = ((document.Title ?? string.Empty) + "\n" + (document.OcrText ?? string.Empty)).Trim();
-
-        bool changedType = false, changedCorr = false, changedDate = false, changedInvoiceNo = false;
-
-        // What the documents the user took over before say about this one (asked once, only when needed).
-        LearnedMatch? learned = null;
-        var askedLearned = false;
-        async Task<LearnedMatch?> LearnedAsync()
+        await LoadTagsAsync(document, ct);
+        if (options.RecipientOnly)
         {
-            if (!askedLearned)
-            {
-                askedLearned = true;
-                learned = await _learned.MatchAsync(_db, document, ct);
-            }
-
-            return learned;
+            return await AssignRecipientAsync(document, actingUserId, ct);
         }
 
-        if (invoice is not null)
+        var (invoice, isStored, isUnreadable) = await InvoiceOfAsync(document, options, ct);
+        if (isUnreadable)
         {
-            // 1) Type => the "Rechnung" document type.
-            if (CanSet(document.DocumentTypeId, options))
+            return new AnalysisResult(false, Nothing) { FileUnreadable = true };
+        }
+
+        var run = new Run
+        {
+            Document = document,
+            Options = options,
+            ActingUserId = actingUserId,
+            Writer = new RecognitionWriter(document, options.Overwrite),
+            Input = await InputAsync(document, invoice, ct),
+            IsStored = isStored,
+        };
+
+        // The facts first: the learning knows a sender by its VAT id and account.
+        var changedFacts = invoice is not null && !isStored && ApplyInvoiceFacts(run, invoice);
+        var references = invoice is null ? ReferenceReader.Read(run.Input) : new ReferenceReading();
+        changedFacts |= invoice is null && ApplySellerMarks(run, references);
+
+        run.Index = await _learned.IndexAsync(_db, ct);
+        run.Print = LearnedSuggestions.PrintOf(document);
+        run.Ranking = run.Index.Rank(run.Print, LearnedSuggestions.VisibleTo(document.OwnerId), document.Id);
+
+        var recipient = ApplyRecipient(run);
+        ApplyCorrespondent(run, recipient);
+        ApplyUsualRecipient(run, recipient);
+        ApplyType(run);
+        ApplyDate(run);
+        ApplyReferences(run, references);
+        ApplyAmounts(run);
+        await ApplyLabelsAsync(run, ct);
+        await ApplyPresetsAsync(run, ct);
+        ApplyTitle(run);
+
+        run.Writer.Finish();
+        run.Changed.UnionWith(run.Writer.Changed);
+        return new AnalysisResult(invoice is not null, run.Changed) { ChangedFacts = changedFacts };
+    }
+
+    /// <summary>One analysis: the document, what is known about it, and what has changed so far.</summary>
+    private sealed class Run
+    {
+        public required Document Document { get; init; }
+        public required AnalysisOptions Options { get; init; }
+        public required long? ActingUserId { get; init; }
+        public required RecognitionWriter Writer { get; init; }
+        public required RecognitionInput Input { get; init; }
+
+        /// <summary>The data of the e-invoice is what the document keeps of it, not its file.</summary>
+        public required bool IsStored { get; init; }
+        public LearnedIndex Index { get; set; } = LearnedIndex.Empty;
+        public DocumentFingerprint Print { get; set; } = DocumentFingerprint.Empty;
+        public IReadOnlyList<LearnedIndex.Candidate> Ranking { get; set; } = [];
+
+        /// <summary>What was changed past the writer: tags, a location, a correspondent that was just made.</summary>
+        public HashSet<string> Changed { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The correspondent it has by now; none while it is one that was just made: nothing is known of its letters.</summary>
+        public long? CorrespondentId => Document.Correspondent is { Id: 0 } ? null : Document.CorrespondentId;
+
+        /// <summary>It still waits for a person, or was filed without one: there is somebody to look at suggestions, or nobody whose choice they would disturb.</summary>
+        public bool IsOpen => Document.ReviewState == ReviewState.Pending || Document.IsAutoFiled;
+
+        /// <summary>
+        /// The field has a value this run cannot do better than: MatAi's where the rules have nothing sure, and what the file of an e-invoice said while only the
+        /// part of it that is stored is looked at.
+        /// </summary>
+        public bool Keeps(string field, RecognitionNote? found)
+        {
+            var isThere = field switch
             {
-                var invoiceType = await _db.DocumentTypes
-                    .FirstOrDefaultAsync(t => t.UpdateState != UpdateState.Deleted && t.Name.ToLower() == "rechnung", ct);
-                if (invoiceType is not null && document.DocumentTypeId != invoiceType.Id)
-                {
-                    document.DocumentTypeId = invoiceType.Id;
-                    changedType = true;
-                }
-            }
-
-            // 2) Date => the invoice date.
-            if (invoice.InvoiceDate.HasValue && CanSet(document.DocumentDate, options))
+                RecognitionField.Recipient => Input.Recipients.Any(r => r.Id == Document.RecipientId),
+                RecognitionField.Correspondent => Input.Correspondents.Any(c => c.Id == Document.CorrespondentId),
+                RecognitionField.Type => Input.Types.Any(t => t.Id == Document.DocumentTypeId),
+                _ => true,
+            };
+            return isThere && Writer.Notes[field] switch
             {
-                document.DocumentDate = DateTime.SpecifyKind(invoice.InvoiceDate.Value, DateTimeKind.Utc);
-                changedDate = true;
-            }
+                { Source: RecognitionSource.Ai, Confirmed: false } => found is null or { Unsure: true },
+                { Source: RecognitionSource.EInvoice, Confirmed: false } => IsStored && found?.Source != RecognitionSource.EInvoice,
+                _ => false,
+            };
+        }
+    }
 
-            // 3) Correspondent => match (or create) from the seller name.
-            if (!string.IsNullOrWhiteSpace(invoice.SellerName) && CanSet(document.CorrespondentId, options))
-            {
-                changedCorr = await AssignCorrespondentFromSellerAsync(document, invoice.SellerName!, options, actingUserId, LearnedAsync, ct);
-            }
+    // ----- for whom ---------------------------------------------------------------------------------------
 
-            // 4) Invoice number.
-            if (!string.IsNullOrWhiteSpace(invoice.InvoiceNumber) && CanSet(document.InvoiceNumber, options))
-            {
-                document.InvoiceNumber = invoice.InvoiceNumber;
-                changedInvoiceNo = true;
-            }
+    private static RecipientReading? ApplyRecipient(Run run)
+    {
+        var writer = run.Writer;
+        if (!writer.MaySet(RecognitionField.Recipient))
+        {
+            // Somebody decided it: only whether the recipient wrote the document is still to be found out.
+            var given = run.Input.Recipients.Where(r => r.Id == run.Document.RecipientId).ToList();
+            return given.Count == 0 ? null
+                : RecipientReader.Read(run.Input with { Recipients = given }) ?? new RecipientReading(given[0].Id, IsSender: false, RecognitionNote.ByUser);
+        }
 
-            // The structured facts belong to the document whatever the user typed elsewhere.
-            changedInvoiceNo |= ApplyInvoiceFacts(document, invoice);
+        // An identifier that always went to one recipient goes before a guess of the rules.
+        var reading = RecipientReader.Read(run.Input);
+        if (reading is null or { Note.Unsure: true } && LearnedRecipientOf(run) is { Confidence: >= LearnedRecipientMatch.High } match)
+        {
+            reading = new RecipientReading(match.RecipientId, reading is { IsSender: true } && reading.RecipientId == match.RecipientId, NoteOf(match));
+        }
 
-            AppendInvoiceSummary(document, invoice);
+        if (reading is not null && !run.Keeps(RecognitionField.Recipient, reading.Note))
+        {
+            writer.Recipient(reading.RecipientId, reading.Note);
+        }
+
+        return reading;
+    }
+
+    /// <summary>Nothing in the document names its recipient: the one who gets the letters of its correspondent, else an earlier find is taken back.</summary>
+    private static void ApplyUsualRecipient(Run run, RecipientReading? reading)
+    {
+        var writer = run.Writer;
+        if (reading is not null || !writer.MaySet(RecognitionField.Recipient))
+        {
+            return;
+        }
+
+        var match = LearnedRecipientOf(run);
+        var note = match is null ? null : NoteOf(match);
+        if (run.Keeps(RecognitionField.Recipient, note))
+        {
+            return;
+        }
+
+        if (match is not null)
+        {
+            writer.Recipient(match.RecipientId, note!);
         }
         else
         {
-            // Fallback: match correspondents by pattern OR by their name appearing in the
-            // document text, then keyword-match the type, then a date heuristic.
-            var learnedType = false;
-            var correspondentDecided = false;
-            if (CanSet(document.CorrespondentId, options))
-            {
-                // 1) The user's own rules (alternative names, keywords, regex) come first.
-                var before = document.CorrespondentId;
-                correspondentDecided = await MatchPatternAsync(document, matchText, ct);
-                changedCorr = correspondentDecided && before != document.CorrespondentId;
-
-                // 2) Then what the user did with documents like this one: the same letterhead, IBAN or customer number
-                //    as the documents they gave a correspondent before.
-                if (!correspondentDecided && await LearnedAsync() is { } match
-                    && await _db.Correspondents.AnyAsync(c => c.Id == match.CorrespondentId && c.UpdateState != UpdateState.Deleted, ct))
-                {
-                    correspondentDecided = true;
-                    changedCorr = document.CorrespondentId != match.CorrespondentId;
-                    document.CorrespondentId = match.CorrespondentId;
-                    _logger.LogInformation(
-                        "Document {Id}: correspondent {Correspondent} learned from document {Twin} (similarity {Similarity}, identifiers {Keys})",
-                        document.Id, match.CorrespondentId, match.SimilarDocumentId, match.Similarity, match.SharedKeys);
-                }
-            }
-
-            // A near twin of an earlier document of the same correspondent has its type as well.
-            if (CanSet(document.DocumentTypeId, options) && document.CorrespondentId is not null
-                && await LearnedAsync() is { DocumentTypeId: long typeId } twin
-                && twin.CorrespondentId == document.CorrespondentId
-                && await _db.DocumentTypes.AnyAsync(t => t.Id == typeId && t.UpdateState != UpdateState.Deleted, ct))
-            {
-                changedType = document.DocumentTypeId != typeId;
-                document.DocumentTypeId = typeId;
-                learnedType = true;
-            }
-
-            // 3) Otherwise the old rules: contact details or the name of a correspondent in the text.
-            if (CanSet(document.CorrespondentId, options) && !correspondentDecided)
-            {
-                changedCorr = await MatchInTextAsync<Correspondent>(matchText,
-                    () => _db.Correspondents.Where(c => c.UpdateState != UpdateState.Deleted),
-                    c => c.Name, c => c.MatchPattern,
-                    id => { document.CorrespondentId = id; }, ct,
-                    extraTerms: c => new[] { c.Email, c.Phone });
-            }
-
-            if (!learnedType && CanSet(document.DocumentTypeId, options))
-            {
-                changedType = await MatchTypeAsync(document, ct);
-            }
-
-            if (CanSet(document.DocumentDate, options))
-            {
-                var date = FindFirstDate(matchText);
-                if (date.HasValue)
-                {
-                    document.DocumentDate = date;
-                    changedDate = true;
-                }
-            }
-
-            // The total of an invoice or a quote without structured data, read from its text: a suggestion the inbox shows.
-            if (!document.IsEInvoice && CanSet(document.GrossAmount, options) && await MoneyKindAsync(document, ct) is { } kind
-                && kind != MoneyKind.None && InvoiceAmountReader.Read(document.OcrText) is { } amount)
-            {
-                // a credit note gives money back: negative, like the structured ones
-                decimal? Signed(decimal? v) => kind == MoneyKind.Credit && v is decimal x ? -Math.Abs(x) : v;
-                document.GrossAmount = Signed(amount.Gross);
-                document.NetAmount = Signed(amount.Net);
-                document.TaxAmount = Signed(amount.Tax);
-                document.Currency = amount.Currency;
-                changedInvoiceNo = true;
-            }
+            writer.Withdraw(RecognitionField.Recipient);
         }
-
-        return new AnalysisResult(invoice is not null, changedType, changedCorr, changedDate, changedInvoiceNo);
     }
 
-    // The document types whose total is worth reading (the seeded German names and their English counterparts); a statement or a contract
-    // also has sums in it, but none that is "the amount" of the document.
-    private static readonly HashSet<string> MoneyTypes = new(StringComparer.OrdinalIgnoreCase)
+    private static LearnedRecipientMatch? LearnedRecipientOf(Run run) => LearnedRecipientOf(run.Index, run.Print, run.CorrespondentId, run.Document, run.Input);
+
+    private static LearnedRecipientMatch? LearnedRecipientOf(LearnedIndex index, DocumentFingerprint print, long? correspondentId, Document document, RecognitionInput input)
     {
-        "Rechnung", "Angebot", "Auftragsbestätigung", "Gutschrift", "Mahnung", "Quittung", "Beleg", "Kassenbon", "Kostenvoranschlag",
-        "Invoice", "Quote", "Offer", "Order confirmation", "Credit note", "Reminder", "Receipt",
+        var match = index.MatchRecipient(print, correspondentId, LearnedSuggestions.VisibleTo(document.OwnerId), document.Id);
+
+        // a letter that names somebody else is not for the one its sender usually writes to
+        return match is { Confidence: < LearnedRecipientMatch.High } && RecipientReader.IsToSomebodyElse(input) ? null : match;
+    }
+
+    private static RecognitionNote NoteOf(LearnedRecipientMatch match) => new()
+    {
+        Source = RecognitionSource.Learned,
+        Kind = match.IsHabit ? ReasonKind.Habit : ReasonKind.Similar,
+        Count = match.Supporting,
+        Percent = (int)Math.Round(match.Confidence * 100),
+        DocumentId = match.SimilarDocumentId,
+        Identifiers = match.KeyKinds.Count > 0 ? match.KeyKinds : null,
+        Unsure = match.IsHabit,
     };
 
-    private static readonly HashSet<string> CreditTypes = new(StringComparer.OrdinalIgnoreCase) { "Gutschrift", "Credit note" };
-
-    private enum MoneyKind { None, Amount, Credit }
-
-    /// <summary>Whether the total of the document is worth reading: it has no type, or one with a total (invoice, quote, receipt ...); a credit note is told apart.</summary>
-    private async Task<MoneyKind> MoneyKindAsync(Document document, CancellationToken ct)
+    /// <summary>"Assign the archive": only the recipient and its tags, only what is sure; project, place and every other field stay as a person left them.</summary>
+    private async Task<AnalysisResult> AssignRecipientAsync(Document document, long? actingUserId, CancellationToken ct)
     {
-        if (document.DocumentTypeId is not long typeId)
+        var writer = new RecognitionWriter(document);
+        if (!writer.MaySet(RecognitionField.Recipient))
         {
-            return MoneyKind.Amount;
+            return new AnalysisResult(document.IsEInvoice, Nothing);
         }
 
-        var name = document.DocumentType?.Id == typeId
-            ? document.DocumentType.Name
-            : await _db.DocumentTypes.Where(t => t.Id == typeId).Select(t => t.Name).FirstOrDefaultAsync(ct);
-        return name is null ? MoneyKind.Amount
-            : CreditTypes.Contains(name.Trim()) ? MoneyKind.Credit
-            : MoneyTypes.Contains(name.Trim()) ? MoneyKind.Amount
-            : MoneyKind.None;
+        var input = await InputAsync(document, StoredInvoice(document), ct);
+        var found = (Id: 0L, Note: (RecognitionNote?)null);
+        if (RecipientReader.Read(input) is { Note: { Unsure: false, Source: RecognitionSource.EInvoice or RecognitionSource.Marks } } reading)
+        {
+            found = (reading.RecipientId, reading.Note);
+        }
+        else if (LearnedRecipientOf(await _learned.IndexAsync(_db, ct, mayBeOld: true), LearnedSuggestions.PrintOf(document), document.CorrespondentId, document, input)
+            is { Confidence: >= LearnedRecipientMatch.High } match)
+        {
+            found = (match.RecipientId, NoteOf(match));
+        }
+
+        var changed = new HashSet<string>(StringComparer.Ordinal);
+        if (found.Note is not null && writer.Recipient(found.Id, found.Note))
+        {
+            var before = document.DocumentTags.Select(t => t.TagId).ToHashSet();
+            await _presets.ApplyAsync(document, found.Id, writer.Notes, actingUserId, ct, tagsOnly: true);
+            AddTagChanges(changed, before, document);
+            changed.Add(RecognitionField.Recipient);
+        }
+
+        writer.Finish();
+        return new AnalysisResult(document.IsEInvoice, changed);
     }
 
-    private static bool ApplyInvoiceFacts(Document document, InvoiceData invoice)
-    {
-        var before = (document.IsEInvoice, document.NetAmount, document.TaxAmount, document.GrossAmount, document.Currency,
-            document.DueDate, document.SellerVatId, document.SellerIban, document.BuyerName, document.BuyerReference);
+    // ----- from whom --------------------------------------------------------------------------------------
 
-        // A credit note gives money back: its amounts are kept negative, so a sum over invoices and credit notes is right.
-        decimal? Signed(decimal? value) => invoice.IsCreditNote && value is decimal v ? -Math.Abs(v) : value;
+    /// <summary>
+    /// The marks somebody entered (keywords, mail address) and the seller of an e-invoice that is in the list go first, then what a person did with letters like
+    /// this one, then the name. Only the other party of an e-invoice is created when it is not in the list.
+    /// </summary>
+    private void ApplyCorrespondent(Run run, RecipientReading? recipient)
+    {
+        var writer = run.Writer;
+        if (!writer.MaySet(RecognitionField.Correspondent))
+        {
+            return;
+        }
+
+        var reading = CorrespondentReader.Read(run.Input, recipient);
+        var isSure = reading is { CorrespondentId: not null, Note: { Unsure: false, Source: RecognitionSource.Marks or RecognitionSource.EInvoice } };
+
+        // An own letter looks like every other own letter, whoever it went to.
+        var learned = isSure || recipient is { IsSender: true } ? null : LearnedCorrespondent(run, recipient);
+        if (learned is not null)
+        {
+            writer.Correspondent(learned.CorrespondentId, new RecognitionNote
+            {
+                Source = RecognitionSource.Learned,
+                Kind = ReasonKind.Similar,
+                DocumentId = learned.SimilarDocumentId,
+                Count = learned.Supporting,
+                Percent = (int)Math.Round(learned.Similarity * 100),
+                Identifiers = learned.KeyKinds is { Count: > 0 } kinds ? kinds : null,
+            });
+            return;
+        }
+
+        if (run.Keeps(RecognitionField.Correspondent, reading?.Note))
+        {
+            return;
+        }
+
+        if (reading?.CorrespondentId is long id)
+        {
+            writer.Correspondent(id, reading.Note);
+        }
+        else if (reading?.NewName is { } name && run.Input.Invoice is not null && run.Options is { CreateMissingCorrespondents: true, StoredOnly: false })
+        {
+            Create(run, name, reading.Note);
+        }
+        else
+        {
+            writer.Withdraw(RecognitionField.Correspondent);
+        }
+    }
+
+    private static LearnedMatch? LearnedCorrespondent(Run run, RecipientReading? recipient)
+    {
+        if (run.Index.Decide(run.Ranking) is not { } match || run.Input.Correspondents.FirstOrDefault(c => c.Id == match.CorrespondentId) is not { } known)
+        {
+            return null;
+        }
+
+        // taught before the recipients were entered: the own company is not who wrote a letter to it
+        return CorrespondentReader.IsOwnSide(run.Input, recipient, known.Name) ? null : match;
+    }
+
+    private void Create(Run run, string name, RecognitionNote note)
+    {
+        var now = DateTime.UtcNow;
+        var created = new Correspondent
+        {
+            Name = name.Length > 200 ? name[..200] : name,
+            UpdateState = UpdateState.Created,
+            CreateDate = now,
+            UpdateDate = now,
+            CreateUserId = run.ActingUserId,
+            UpdateUserId = run.ActingUserId,
+        };
+        _db.Correspondents.Add(created);
+        run.Document.Correspondent = created; // EF sets CorrespondentId on save
+        run.Writer.Notes.Set(RecognitionField.Correspondent, note);
+        run.Changed.Add(RecognitionField.Correspondent);
+    }
+
+    // ----- what it is -------------------------------------------------------------------------------------
+
+    private static void ApplyType(Run run)
+    {
+        var writer = run.Writer;
+        if (!writer.MaySet(RecognitionField.Type))
+        {
+            return;
+        }
+
+        if (run.Input.Invoice is { } invoice && InvoiceType(run.Input.Types, invoice.IsCreditNote) is { } type)
+        {
+            writer.Type(type.Id, new RecognitionNote { Source = RecognitionSource.EInvoice });
+            return;
+        }
+
+        // The type most close twins from the same correspondent have; the letters of another one with the same text say nothing about it.
+        if (run.CorrespondentId is long correspondentId
+            && run.Ranking.FirstOrDefault(c => c.CorrespondentId == correspondentId) is { TypeId: long learned, Conflicts: 0 } twin
+            && run.Input.Types.Any(t => t.Id == learned))
+        {
+            writer.Type(learned, new RecognitionNote
+            {
+                Source = RecognitionSource.Learned,
+                Kind = ReasonKind.Similar,
+                DocumentId = twin.Twin.Id,
+                Count = Math.Max(1, twin.Supporting),
+                Percent = (int)Math.Round(twin.Similarity * 100),
+            });
+            return;
+        }
+
+        // There is no type for credit notes, and the text of one reads like an invoice: better none than the wrong one.
+        var reading = run.Input.Invoice is { IsCreditNote: true } ? null : TypeReader.Read(run.Input);
+        if (run.Keeps(RecognitionField.Type, reading?.Note))
+        {
+            return;
+        }
+
+        if (reading is not null)
+        {
+            writer.Type(reading.TypeId, reading.Note);
+        }
+        else
+        {
+            writer.Withdraw(RecognitionField.Type);
+        }
+    }
+
+    /// <summary>The type of an e-invoice: by its name, else the one with that keyword (a renamed type).</summary>
+    private static NamedCandidate? InvoiceType(IReadOnlyList<NamedCandidate> types, bool isCreditNote)
+    {
+        string[] names = isCreditNote ? ["Gutschrift", "Credit note"] : ["Rechnung", "Invoice"];
+        return names.Select(n => types.FirstOrDefault(t => t.Name.Trim().Equals(n, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(t => t is not null)
+            ?? names.Select(n => new WordText(n)).Select(n => types.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.Pattern) && KeywordPattern.Of(t.Pattern).Find(n).Any()))
+                .FirstOrDefault(t => t is not null);
+    }
+
+    // ----- date, numbers, amounts -------------------------------------------------------------------------
+
+    private static void ApplyDate(Run run)
+    {
+        var reading = run.Input.Invoice?.InvoiceDate is DateTime issued
+            ? new DateReading(issued, new RecognitionNote { Source = RecognitionSource.EInvoice })
+            : DateReader.Read(run.Input);
+        if (run.Keeps(RecognitionField.Date, reading?.Note))
+        {
+            return;
+        }
+
+        if (reading is not null)
+        {
+            run.Writer.Date(reading.Date, reading.Note);
+        }
+        else
+        {
+            run.Writer.Withdraw(RecognitionField.Date);
+        }
+    }
+
+    private static void ApplyReferences(Run run, ReferenceReading references)
+    {
+        var writer = run.Writer;
+        if (run.Input.Invoice is { } invoice)
+        {
+            var given = new RecognitionNote { Source = RecognitionSource.EInvoice };
+            if (!string.IsNullOrWhiteSpace(invoice.InvoiceNumber)) { writer.InvoiceNumber(invoice.InvoiceNumber.Trim(), given); }
+            if (invoice.DueDate is DateTime payable) { writer.DueDate(payable, given); }
+            return;
+        }
+
+        var note = new RecognitionNote { Source = RecognitionSource.Text, Kind = ReasonKind.Label };
+        if (!string.IsNullOrWhiteSpace(references.InvoiceNumber))
+        {
+            writer.InvoiceNumber(references.InvoiceNumber, note);
+        }
+        else if (!run.Keeps(RecognitionField.Number, null))
+        {
+            writer.Withdraw(RecognitionField.Number);
+        }
+
+        if (references.DueDate is DateTime due)
+        {
+            writer.DueDate(due, note);
+        }
+        else if (!run.Keeps(RecognitionField.DueDate, null))
+        {
+            writer.Withdraw(RecognitionField.DueDate);
+        }
+    }
+
+    /// <summary>VAT id and account of the sender, when the text names them: what the sender is known by next time. The own ones say nothing.</summary>
+    private static bool ApplySellerMarks(Run run, ReferenceReading references)
+    {
+        var document = run.Document;
+        var own = run.Input.Recipients.SelectMany(r => r.VatIds.Concat(r.Ibans)).Select(MarkText.Compact).ToHashSet(StringComparer.Ordinal);
+        string? Foreign(string? mark) => string.IsNullOrWhiteSpace(mark) || own.Contains(MarkText.Compact(mark)) ? null : mark.Trim();
+
+        var before = (document.SellerVatId, document.SellerIban);
+        document.SellerVatId = Foreign(references.SellerVatId) ?? Foreign(document.SellerVatId);
+        document.SellerIban = Foreign(references.SellerIban) ?? Foreign(document.SellerIban);
+        return before != (document.SellerVatId, document.SellerIban);
+    }
+
+    /// <summary>The total of an invoice or a quote without structured data, read from its text.</summary>
+    private static void ApplyAmounts(Run run)
+    {
+        if (run.Input.Invoice is not null)
+        {
+            return;
+        }
+
+        var typeName = TypeName(run)?.ToLowerInvariant();
+        var hasTotal = typeName is null || (MoneyWords.Any(typeName.Contains) && !typeName.Contains("gehalt") && !typeName.Contains("lohn"));
+        if (hasTotal && InvoiceAmountReader.Read(run.Input.Text) is { } amount)
+        {
+            // A credit note gives money back: negative, so a sum over invoices and credit notes is right.
+            var sign = typeName is not null && CreditWords.Any(typeName.Contains) ? -1 : 1;
+            decimal? Signed(decimal? value) => value is decimal v ? (sign < 0 ? -Math.Abs(v) : v) : null;
+            run.Writer.Amounts(Signed(amount.Gross)!.Value, Signed(amount.Net), Signed(amount.Tax), amount.Currency,
+                new RecognitionNote { Source = RecognitionSource.Text, Kind = ReasonKind.Label });
+        }
+        else if (!run.Keeps(RecognitionField.Amount, null))
+        {
+            run.Writer.Withdraw(RecognitionField.Amount);
+        }
+    }
+
+    private static string? TypeName(Run run) => run.Input.Types.FirstOrDefault(t => t.Id == run.Document.DocumentTypeId)?.Name;
+
+    // ----- tags, project, presets, title ------------------------------------------------------------------
+
+    /// <summary>The tags and the project the documents of this correspondent and type have.</summary>
+    private async Task ApplyLabelsAsync(Run run, CancellationToken ct)
+    {
+        if (!run.IsOpen)
+        {
+            return;
+        }
+
+        var document = run.Document;
+        var notes = run.Writer.Notes;
+        var labels = run.CorrespondentId is long correspondentId
+            ? run.Index.Labels(correspondentId, document.DocumentTypeId, document.RecipientId, LearnedSuggestions.VisibleTo(document.OwnerId), document.Id)
+            : LearnedLabels.None;
+
+        foreach (var link in document.DocumentTags
+            .Where(t => notes[RecognitionField.Tag(t.TagId)] is { Source: RecognitionSource.Learned, Confirmed: false } && labels.Tags.All(l => l.TagId != t.TagId)).ToList())
+        {
+            document.DocumentTags.Remove(link);
+            _db.DocumentTags.Remove(link);
+            notes.Remove(RecognitionField.Tag(link.TagId));
+            run.Changed.Add(RecognitionField.Tag(link.TagId));
+        }
+
+        var wanted = labels.Tags.Where(t => document.DocumentTags.All(link => link.TagId != t.TagId) && !notes.IsTagRefused(t.TagId, isOnDocument: false)).ToList();
+        var ids = wanted.Select(t => t.TagId).ToList();
+        var known = ids.Count == 0 ? [] : await _db.Tags.Where(t => ids.Contains(t.Id) && t.UpdateState != UpdateState.Deleted).Select(t => t.Id).ToListAsync(ct);
+        var now = DateTime.UtcNow;
+        foreach (var tag in wanted.Where(t => known.Contains(t.TagId)))
+        {
+            document.DocumentTags.Add(new DocumentTag
+            {
+                DocumentId = document.Id, TagId = tag.TagId, CreateDate = now, UpdateDate = now, CreateUserId = run.ActingUserId, UpdateUserId = run.ActingUserId,
+            });
+            notes.Set(RecognitionField.Tag(tag.TagId), Habit(tag.Count, tag.SimilarDocumentId));
+            run.Changed.Add(RecognitionField.Tag(tag.TagId));
+        }
+
+        var isLearnedProject = notes[RecognitionField.Project] is { Source: RecognitionSource.Learned, Confirmed: false };
+        if (labels.ProjectId is long projectId && (document.ProjectId is null || isLearnedProject) && await KeepsToItselfAsync(projectId, document, ct))
+        {
+            run.Writer.Project(projectId, Habit(labels.ProjectCount, labels.ProjectDocumentId));
+        }
+        else if (isLearnedProject)
+        {
+            run.Writer.Withdraw(RecognitionField.Project);
+        }
+
+        static RecognitionNote Habit(int count, long? documentId)
+            => new() { Source = RecognitionSource.Learned, Kind = ReasonKind.Habit, Count = count, DocumentId = documentId };
+    }
+
+    /// <summary>
+    /// A project shows its documents to everybody it is shared with, from the moment the document is in it: on its own the learning only puts one into a project
+    /// that opens it to nobody else.
+    /// </summary>
+    private Task<bool> KeepsToItselfAsync(long projectId, Document document, CancellationToken ct)
+        => _db.Projects.AnyAsync(p => p.Id == projectId && p.UpdateState != UpdateState.Deleted
+            && (document.IsCommon || (p.OwnerId == document.OwnerId && !p.IsCommon && !p.Shares.Any(s => s.UpdateState != UpdateState.Deleted))), ct);
+
+    private async Task ApplyPresetsAsync(Run run, CancellationToken ct)
+    {
+        if (!run.IsOpen && !run.Writer.Changed.Contains(RecognitionField.Recipient))
+        {
+            return;
+        }
+
+        var document = run.Document;
+        var before = (Tags: document.DocumentTags.Select(t => t.TagId).ToHashSet(), document.ProjectId, document.StorageLocationId);
+        await _presets.ApplyAsync(document, document.RecipientId, run.Writer.Notes, run.ActingUserId, ct);
+        AddTagChanges(run.Changed, before.Tags, document);
+        if (before.ProjectId != document.ProjectId) { run.Changed.Add(RecognitionField.Project); }
+        if (before.StorageLocationId != document.StorageLocationId) { run.Changed.Add(RecognitionField.Location); }
+    }
+
+    private static void AddTagChanges(HashSet<string> changed, HashSet<long> before, Document document)
+    {
+        var after = document.DocumentTags.Select(t => t.TagId).ToHashSet();
+        after.SymmetricExceptWith(before);
+        changed.UnionWith(after.Select(RecognitionField.Tag));
+    }
+
+    /// <summary>A title is only made where the file name says nothing ("Scan0001") and nobody gave the document one.</summary>
+    private static void ApplyTitle(Run run)
+    {
+        var document = run.Document;
+        var isOpen = document.Title == run.Input.FileName || run.Writer.Notes[RecognitionField.Title] is { Confirmed: false, Source: not (RecognitionSource.User or RecognitionSource.Import) };
+        if (isOpen && TitleReader.IsMeaningless(run.Input.FileName)
+            && TitleReader.Read(run.Input, TypeName(run), document.InvoiceNumber, document.DocumentDate) is { } reading
+            && !run.Keeps(RecognitionField.Title, reading.Note))
+        {
+            run.Writer.Title(reading.Title, reading.Note);
+        }
+    }
+
+    // ----- the e-invoice ----------------------------------------------------------------------------------
+
+    /// <summary>The structured facts of an e-invoice. What a person corrected in a field stays; who the parties are is not theirs to correct.</summary>
+    private static bool ApplyInvoiceFacts(Run run, InvoiceData invoice)
+    {
+        var document = run.Document;
+        var before = (document.IsEInvoice, document.SellerVatId, document.SellerIban, document.BuyerName, document.BuyerReference, document.OcrText);
 
         document.IsEInvoice = true;
-        document.NetAmount = Signed(invoice.NetAmount);
-        document.TaxAmount = Signed(invoice.TaxAmount);
-        document.GrossAmount = Signed(invoice.GrossAmount);
-        document.Currency = string.IsNullOrWhiteSpace(invoice.Currency) ? null : invoice.Currency;
-        document.DueDate = invoice.DueDate.HasValue ? DateTime.SpecifyKind(invoice.DueDate.Value, DateTimeKind.Utc) : null;
         document.SellerVatId = invoice.SellerVatId;
         document.SellerIban = invoice.SellerIban;
         document.BuyerName = invoice.BuyerName;
         document.BuyerReference = invoice.BuyerReference;
 
-        return before != (document.IsEInvoice, document.NetAmount, document.TaxAmount, document.GrossAmount, document.Currency,
-            document.DueDate, document.SellerVatId, document.SellerIban, document.BuyerName, document.BuyerReference);
+        // A credit note gives money back: its amounts are kept negative, so a sum over invoices and credit notes is right.
+        decimal? Signed(decimal? value) => invoice.IsCreditNote && value is decimal v ? -Math.Abs(v) : value;
+        if (Signed(invoice.GrossAmount ?? (invoice.NetAmount is decimal net ? net + (invoice.TaxAmount ?? 0) : invoice.DueAmount)) is decimal gross)
+        {
+            run.Writer.Amounts(gross, Signed(invoice.NetAmount), Signed(invoice.TaxAmount), string.IsNullOrWhiteSpace(invoice.Currency) ? null : invoice.Currency,
+                new RecognitionNote { Source = RecognitionSource.EInvoice });
+        }
+
+        document.OcrText = WithSummary(TextOf(document), invoice.ToSummary());
+        return before != (document.IsEInvoice, document.SellerVatId, document.SellerIban, document.BuyerName, document.BuyerReference, document.OcrText);
     }
 
-    private async Task<InvoiceData?> TryExtractInvoiceAsync(Document document, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(document.RelativePath) || (!document.IsStaged && document.StorageLocation is null))
-        {
-            return null;
-        }
+    private const string SummaryStart = "E-Rechnung · ";
 
-        try
-        {
-            // An imported XRechnung: the XML next to the generated PDF is the source of truth.
-            if (document.HasEInvoiceXml)
-            {
-                byte[]? xml;
-                if (document.IsStaged)
-                {
-                    xml = await _storage.ReadStagedCompanionAsync(document.RelativePath, DocumentStorageService.XmlCompanion, ct);
-                }
-                else
-                {
-                    var location = document.StorageLocation
-                        ?? (document.StorageLocationId is long locId
-                            ? await _db.StorageLocations.Include(l => l.Connection).FirstOrDefaultAsync(l => l.Id == locId, ct)
-                            : null);
-                    xml = location is null ? null : await _storage.ReadCompanionAsync(location, document.RelativePath, DocumentStorageService.XmlCompanion, ct);
-                }
+    /// <summary>The summary of an e-invoice stands as the last line of its text, so the search finds what only its data says.</summary>
+    private static string WithSummary(string text, string summary) => string.IsNullOrWhiteSpace(text) ? summary : text + "\n" + summary;
 
-                var fromXml = xml is null ? null : _invoices.TryExtractFromXml(xml);
-                if (fromXml is not null)
-                {
-                    return fromXml;
-                }
-            }
+    /// <summary>A text that was read again, with the summary the document has.</summary>
+    internal static string WithSummaryOf(Document document, string text)
+        => document.IsEInvoice && SummaryOf(document) is { } summary ? WithSummary(text, summary) : text;
 
-            using var local = await _storage.GetLocalCopyAsync(document, ct);
-            var ext = Path.GetExtension(document.OriginalFileName);
-            return _invoices.TryExtract(local.FilePath, ext);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Invoice extraction skipped for document {Id}", document.Id);
-            return null;
-        }
-    }
+    private static string? SummaryOf(Document document)
+        => document.OcrText?.Split('\n').LastOrDefault(l => l.StartsWith(SummaryStart, StringComparison.Ordinal));
 
-    private async Task<bool> AssignCorrespondentFromSellerAsync(
-        Document document, string sellerName, AnalysisOptions options, long? actingUserId, Func<Task<LearnedMatch?>> learned, CancellationToken ct)
-    {
-        var seller = sellerName.Trim();
-        var sellerLower = seller.ToLowerInvariant();
-
-        var candidates = await _db.Correspondents
-            .Where(c => c.UpdateState != UpdateState.Deleted)
-            .ToListAsync(ct);
-
-        // Exact, then contains, then alternative names / keywords.
-        var match = candidates.FirstOrDefault(c => c.Name.Equals(seller, StringComparison.OrdinalIgnoreCase))
-            ?? candidates.FirstOrDefault(c => sellerLower.Contains(c.Name.ToLowerInvariant()) || c.Name.ToLowerInvariant().Contains(sellerLower))
-            ?? candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.MatchPattern) && MatchesPattern(seller, c.MatchPattern!));
-
-        // The seller's name is not in the list, but the user gave earlier invoices with this VAT id, IBAN or letterhead a
-        // correspondent (often under another name): that one, not a new one.
-        if (match is null && await learned() is { } hit)
-        {
-            match = candidates.FirstOrDefault(c => c.Id == hit.CorrespondentId);
-        }
-
-        if (match is not null)
-        {
-            if (document.CorrespondentId == match.Id)
-            {
-                return false;
-            }
-            document.CorrespondentId = match.Id;
-            return true;
-        }
-
-        if (!options.CreateMissingCorrespondents)
-        {
-            return false;
-        }
-
-        var now = DateTime.UtcNow;
-        var created = new Correspondent
-        {
-            Name = seller.Length > 200 ? seller[..200] : seller,
-            UpdateState = UpdateState.Created,
-            CreateDate = now,
-            UpdateDate = now,
-            CreateUserId = actingUserId,
-            UpdateUserId = actingUserId
-        };
-        _db.Correspondents.Add(created);
-        document.Correspondent = created; // EF sets CorrespondentId on save
-        return true;
-    }
+    /// <summary>The text without the summary line of the e-invoice, which would tell the readers what they are to find.</summary>
+    private static string TextOf(Document document)
+        => document.IsEInvoice && document.OcrText is { } text
+            ? string.Join('\n', text.Split('\n').Where(l => !l.StartsWith(SummaryStart, StringComparison.Ordinal)))
+            : document.OcrText ?? string.Empty;
 
     /// <summary>
-    /// Picks the document type whose words fit best, not the first one that appears anywhere: a
-    /// contract that mentions "Rechnung" once in its payment terms is still a contract. Every
-    /// word of a type (its name and its keywords) scores per hit - the title and the file name
-    /// count most, the opening of the text next, the rest little and capped - and the highest
-    /// total wins. Ties go to the type that comes first in the list.
+    /// The structured data of the document, or none. An e-invoice whose file cannot be read right now is reported: its text would only lead to worse values than
+    /// it has. One whose file is there without the data (its XML was lost, the values came with a metadata file) has what the document keeps of it.
     /// </summary>
-    private async Task<bool> MatchTypeAsync(Document document, CancellationToken ct)
+    private async Task<(InvoiceData? Invoice, bool IsStored, bool IsUnreadable)> InvoiceOfAsync(Document document, AnalysisOptions options, CancellationToken ct)
     {
-        var title = $"{document.Title} {document.OriginalFileName}";
-        var body = document.OcrText ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(body))
+        if (options.StoredOnly)
         {
-            return false;
-        }
-
-        var types = await _db.DocumentTypes.Where(t => t.UpdateState != UpdateState.Deleted).OrderBy(t => t.Id).ToListAsync(ct);
-        var head = body.Length > 800 ? body[..800] : body;
-        var rest = body.Length > 800 ? body[800..] : string.Empty;
-
-        DocumentType? best = null;
-        var bestScore = 0;
-        foreach (var type in types)
-        {
-            var score = 0;
-            foreach (var word in TypeWords(type))
-            {
-                score += 10 * CountOf(title, word);
-                score += 4 * Math.Min(CountOf(head, word), 5);
-                score += Math.Min(CountOf(rest, word), 5);
-            }
-
-            if (score > bestScore)
-            {
-                best = type;
-                bestScore = score;
-            }
-        }
-
-        if (best is null || document.DocumentTypeId == best.Id)
-        {
-            return false;
-        }
-
-        document.DocumentTypeId = best.Id;
-        return true;
-    }
-
-    private static IEnumerable<string> TypeWords(DocumentType type)
-    {
-        yield return type.Name;
-        foreach (var part in (type.MatchPattern ?? string.Empty).Split(
-            new[] { ',', ';', '|', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (part.Length >= 3)
-            {
-                yield return part;
-            }
-        }
-    }
-
-    private static int CountOf(string text, string word)
-    {
-        var count = 0;
-        for (var i = text.IndexOf(word, StringComparison.OrdinalIgnoreCase); i >= 0;
-             i = text.IndexOf(word, i + word.Length, StringComparison.OrdinalIgnoreCase))
-        {
-            count++;
-        }
-        return count;
-    }
-
-    /// <summary>The first correspondent whose own rule (alternative names, keywords, regex) fits the text.</summary>
-    private async Task<bool> MatchPatternAsync(Document document, string matchText, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(matchText))
-        {
-            return false;
-        }
-
-        var rules = await _db.Correspondents.AsNoTracking()
-            .Where(c => c.UpdateState != UpdateState.Deleted && c.MatchPattern != null && c.MatchPattern != "")
-            .OrderBy(c => c.Id)
-            .Select(c => new { c.Id, c.MatchPattern })
-            .ToListAsync(ct);
-        var hit = rules.FirstOrDefault(r => MatchesPattern(matchText, r.MatchPattern!));
-        if (hit is null)
-        {
-            return false;
-        }
-
-        document.CorrespondentId = hit.Id;
-        return true;
-    }
-
-    private async Task<bool> MatchInTextAsync<T>(
-        string matchText,
-        Func<IQueryable<T>> query,
-        Func<T, string> name,
-        Func<T, string?> pattern,
-        Action<long> assign,
-        CancellationToken ct,
-        Func<T, IEnumerable<string?>>? extraTerms = null) where T : BaseEntity
-    {
-        if (string.IsNullOrWhiteSpace(matchText))
-        {
-            return false;
-        }
-
-        var candidates = await query().ToListAsync(ct);
-
-        // 1) Explicit alternative names / keywords / regex (most precise).
-        foreach (var candidate in candidates)
-        {
-            var p = pattern(candidate);
-            if (!string.IsNullOrWhiteSpace(p) && MatchesPattern(matchText, p!))
-            {
-                assign(candidate.Id);
-                return true;
-            }
-        }
-
-        // 2) Extra contact terms (e.g. email / phone) appearing verbatim — a strong signal.
-        if (extraTerms is not null)
-        {
-            foreach (var candidate in candidates)
-            {
-                foreach (var term in extraTerms(candidate))
-                {
-                    if (TermAppearsIn(matchText, term))
-                    {
-                        assign(candidate.Id);
-                        return true;
-                    }
-                }
-            }
-        }
-
-        // 3) The entity's own name appears in the document text.
-        foreach (var candidate in candidates)
-        {
-            if (NameAppearsIn(matchText, name(candidate)))
-            {
-                assign(candidate.Id);
-                return true;
-            }
-        }
-
-        // 4) Same, ignoring the legal form and punctuation ("Stadtwerke Köln" in the text, "Stadtwerke Köln GmbH" in the list).
-        var normalizedText = " " + CorrespondentSuggester.Normalize(matchText) + " ";
-        foreach (var candidate in candidates)
-        {
-            var normalizedName = CorrespondentSuggester.Normalize(name(candidate));
-            if (normalizedName.Length >= 4 && normalizedText.Contains(" " + normalizedName + " ", StringComparison.Ordinal))
-            {
-                assign(candidate.Id);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool TermAppearsIn(string text, string? term)
-    {
-        var t = (term ?? string.Empty).Trim();
-        return t.Length >= 5 && text.Contains(t, StringComparison.OrdinalIgnoreCase);
-    }
-
-    // Treats the stored pattern as a list of alternative names / keywords
-    // (comma / semicolon / pipe / newline separated, each a case-insensitive
-    // substring), and also as a regular expression for power users.
-    private static bool MatchesPattern(string text, string pattern)
-    {
-        var parts = pattern.Split(
-            new[] { ',', ';', '|', '\n', '\r' },
-            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var part in parts)
-        {
-            if (part.Length >= 2 && text.Contains(part, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+            return (StoredInvoice(document), true, false);
         }
 
         try
         {
-            return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+            return await ReadInvoiceAsync(document, options.LocalFile, ct) is { } invoice ? (invoice, false, false) : (StoredInvoice(document), true, false);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return false;
+            _logger.LogWarning(ex, "The file of document {Id} could not be read for its invoice data", document.Id);
+            return (null, false, document.IsEInvoice);
         }
     }
 
-    private static bool NameAppearsIn(string text, string name)
+    private async Task<InvoiceData?> ReadInvoiceAsync(Document document, string? localFile, CancellationToken ct)
     {
-        var n = (name ?? string.Empty).Trim();
-        return n.Length >= 3 && text.Contains(n, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool CanSet<T>(T? current, AnalysisOptions options) where T : struct
-        => options.Overwrite || current is null;
-
-    private static bool CanSet(string? current, AnalysisOptions options)
-        => options.Overwrite || string.IsNullOrWhiteSpace(current);
-
-    private static DateTime? FindFirstDate(string text)
-    {
-        foreach (Match m in DateRegex.Matches(text))
+        if (string.IsNullOrEmpty(document.RelativePath))
         {
-            try
+            return null;
+        }
+
+        if (!document.IsStaged && document.StorageLocation is null)
+        {
+            document.StorageLocation = await _db.StorageLocations.Include(l => l.Connection).FirstOrDefaultAsync(l => l.Id == document.StorageLocationId, ct);
+            if (document.StorageLocation is null)
             {
-                if (m.Groups[1].Success)
-                {
-                    var y = int.Parse(m.Groups[1].Value);
-                    var mo = int.Parse(m.Groups[2].Value);
-                    var d = int.Parse(m.Groups[3].Value);
-                    if (IsPlausible(y, mo, d)) return new DateTime(y, mo, d, 0, 0, 0, DateTimeKind.Utc);
-                }
-                else
-                {
-                    var d = int.Parse(m.Groups[4].Value);
-                    var mo = int.Parse(m.Groups[5].Value);
-                    var y = int.Parse(m.Groups[6].Value);
-                    if (IsPlausible(y, mo, d)) return new DateTime(y, mo, d, 0, 0, 0, DateTimeKind.Utc);
-                }
-            }
-            catch
-            {
-                // ignore malformed candidate
+                return null;
             }
         }
-        return null;
-    }
 
-    private static bool IsPlausible(int year, int month, int day)
-        => year is >= 1990 and <= 2100 && month is >= 1 and <= 12 && day is >= 1 and <= 31;
-
-    private static void AppendInvoiceSummary(Document document, InvoiceData invoice)
-    {
-        var summary = invoice.ToSummary();
-        var existing = document.OcrText ?? string.Empty;
-        if (existing.Contains(summary, StringComparison.OrdinalIgnoreCase))
+        // An imported XRechnung: the XML next to the generated PDF is the source of truth.
+        if (document.HasEInvoiceXml)
         {
-            return;
+            var xml = document.IsStaged
+                ? await _storage.ReadStagedCompanionAsync(document.RelativePath, DocumentStorageService.XmlCompanion, ct)
+                : await _storage.ReadCompanionAsync(document.StorageLocation!, document.RelativePath, DocumentStorageService.XmlCompanion, ct);
+            if (xml is not null && _invoices.TryExtractFromXml(xml) is { } fromXml)
+            {
+                return fromXml;
+            }
         }
-        document.OcrText = string.IsNullOrWhiteSpace(existing) ? summary : existing + "\n" + summary;
+
+        var extension = Path.GetExtension(document.OriginalFileName);
+        if (localFile is not null)
+        {
+            return _invoices.TryExtract(localFile, extension);
+        }
+
+        using var local = await _storage.GetLocalCopyAsync(document, ct);
+        return _invoices.TryExtract(local.FilePath, extension);
     }
+
+    /// <summary>The data of an e-invoice as the document keeps it: its columns, and the seller from the summary line of the text.</summary>
+    private static InvoiceData? StoredInvoice(Document document)
+    {
+        if (!document.IsEInvoice || (document.InvoiceNumber is null && document.BuyerName is null && document.GrossAmount is null))
+        {
+            return null;
+        }
+
+        string? seller = null;
+        if (SummaryOf(document) is { } summary)
+        {
+            var rest = summary[SummaryStart.Length..];
+            var end = rest.IndexOf(" · ", StringComparison.Ordinal);
+            var first = end < 0 ? rest : rest[..end];
+            seller = first.StartsWith("Rechnungsnummer ", StringComparison.Ordinal) || DateTime.TryParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+                ? null : first.Trim();
+        }
+
+        // its date may have been missing and read from the text
+        var issued = RecognitionNotes.Of(document)[RecognitionField.Date]?.Source == RecognitionSource.EInvoice ? document.DocumentDate : null;
+        return new InvoiceData(seller, document.InvoiceNumber, issued, document.GrossAmount < 0 ? "CreditNote" : "Invoice", document.Currency)
+        {
+            NetAmount = document.NetAmount,
+            TaxAmount = document.TaxAmount,
+            GrossAmount = document.GrossAmount,
+            DueDate = document.DueDate,
+            SellerVatId = document.SellerVatId,
+            SellerIban = document.SellerIban,
+            BuyerName = document.BuyerName,
+            BuyerReference = document.BuyerReference,
+        };
+    }
+
+    // ----- what is known ----------------------------------------------------------------------------------
+
+    private async Task LoadTagsAsync(Document document, CancellationToken ct)
+    {
+        var tags = _db.Entry(document).Collection(d => d.DocumentTags);
+        if (_db.Entry(document).State != EntityState.Detached && !tags.IsLoaded)
+        {
+            await tags.LoadAsync(ct);
+        }
+    }
+
+    private async Task<RecognitionInput> InputAsync(Document document, InvoiceData? invoice, CancellationToken ct) => new()
+    {
+        Text = TextOf(document),
+        AddressBlock = document.AddressBlock,
+        FileName = Path.GetFileNameWithoutExtension(document.OriginalFileName ?? string.Empty),
+        Title = document.Title ?? string.Empty,
+        Source = new DocumentSource(document.SourceFrom, document.SourceTo, document.SourceSubject, document.SourceDateUtc, document.SourcePath),
+        Today = DateTime.UtcNow.Date,
+        Invoice = invoice,
+        Recipients = (await _db.Recipients.AsNoTracking().Where(r => r.UpdateState != UpdateState.Deleted).OrderBy(r => r.Id).ToListAsync(ct))
+            .Select(RecipientProfile.From).ToList(),
+        Correspondents = await _db.Correspondents.AsNoTracking().Where(c => c.UpdateState != UpdateState.Deleted).OrderBy(c => c.Id)
+            .Select(c => new NamedCandidate(c.Id, c.Name, c.MatchPattern, c.Email, c.Phone, c.Address)).ToListAsync(ct),
+        Types = await _db.DocumentTypes.AsNoTracking().Where(t => t.UpdateState != UpdateState.Deleted).OrderBy(t => t.Id)
+            .Select(t => new NamedCandidate(t.Id, t.Name, t.MatchPattern, null, null, null)).ToListAsync(ct),
+    };
 }

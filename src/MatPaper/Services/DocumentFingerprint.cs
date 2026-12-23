@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.RegularExpressions;
+using MatPaper.Services.Recognition;
 
 namespace MatPaper.Services;
 
@@ -25,24 +26,42 @@ public sealed class DocumentFingerprint
         @"\b(?:kunden|vertrags|mitglieds|versicherungs|policen|zähler|zaehler|abonnenten|teilnehmer|customer|account|contract|member)[\s-]*(?:nummer|nr\.?|konto|schein(?:nummer|-nr\.?)?|number|no\.?|id)[ \t]*[:.#]?[ \t]*((?-i:[A-Z0-9]+(?:[ ./-]?\d[A-Z0-9]*)*))",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public static readonly DocumentFingerprint Empty = new(new HashSet<string>(), new HashSet<string>());
+    // The VAT ids of the other countries look like many a product code: only next to their label.
+    private static readonly Regex OtherVatId = new(
+        @"\b(?:UST|MWST|UID|VAT|TVA|BTW|IVA)\b[^\n]{0,25}?\b((?:BE|BG|CY|CZ|DK|EE|EL|ES|FI|FR|HR|HU|IE|IT|LT|LU|LV|MT|NL|PL|PT|RO|SE|SI|SK|CHE)[\s.-]?[0-9A-Z][0-9A-Z.]{6,12}[0-9A-Z])\b",
+        RegexOptions.Compiled);
 
-    private DocumentFingerprint(HashSet<string> terms, HashSet<string> keys)
+    private static readonly Regex MailAddress = new(@"[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,10}\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static readonly DocumentFingerprint Empty = new([], new HashSet<string>(), [], new HashSet<string>());
+
+    private DocumentFingerprint(int[] terms, HashSet<string> keys, int[] address, HashSet<string> mails)
     {
         Terms = terms;
         Keys = keys;
+        Address = address;
+        Mails = mails;
     }
 
-    /// <summary>Single words and pairs of neighbouring words, lower case.</summary>
-    public IReadOnlySet<string> Terms { get; }
+    /// <summary>Single words and pairs of neighbouring words, each as its number (<see cref="Term"/>): thousands of documents are kept in memory.</summary>
+    public IReadOnlyList<int> Terms { get; }
 
     /// <summary>Identifiers of the sender, with their kind in front: <c>iban:DE…</c>, <c>vat:DE…</c>, <c>tax:…</c>, <c>web:telekom.de</c>, <c>ref:…</c>.</summary>
     public IReadOnlySet<string> Keys { get; }
 
+    /// <summary>The lines of the address field without the town, as numbers: they say for whom a letter is, not from whom.</summary>
+    public IReadOnlyList<int> Address { get; }
+
+    /// <summary>The mail addresses in the text (<c>mail:max@firma-a.de</c>): one that comes with several senders is the recipient's.</summary>
+    public IReadOnlySet<string> Mails { get; }
+
     public bool IsEmpty => Terms.Count == 0 && Keys.Count == 0;
 
-    /// <summary>The fingerprint of a text; <paramref name="extraKeys"/> are identifiers known from elsewhere (the seller's VAT id and IBAN of an e-invoice).</summary>
-    public static DocumentFingerprint From(string? text, string? sellerVatId = null, string? sellerIban = null)
+    /// <summary>
+    /// The fingerprint of a text; <paramref name="sellerVatId"/> and <paramref name="sellerIban"/> are identifiers known from elsewhere (an e-invoice),
+    /// <paramref name="addressBlock"/> the address field when the text recognition found it.
+    /// </summary>
+    public static DocumentFingerprint From(string? text, string? sellerVatId = null, string? sellerIban = null, string? addressBlock = null)
     {
         var source = text ?? string.Empty;
         if (source.Length > TextLength)
@@ -50,7 +69,7 @@ public sealed class DocumentFingerprint
             source = source[..TextLength];
         }
 
-        var terms = new HashSet<string>(StringComparer.Ordinal);
+        var terms = new HashSet<int>();
         string? previous = null;
         foreach (Match match in Word.Matches(source.ToLowerInvariant()))
         {
@@ -62,20 +81,20 @@ public sealed class DocumentFingerprint
                 continue;
             }
 
-            terms.Add(word);
+            terms.Add(Term(word));
 
             // pieces of four letters ("#rech", "#echn" …): a word the text recognition got one letter wrong still shares most of them
             if (word.Length >= 5)
             {
                 for (var i = 0; i + 4 <= word.Length; i++)
                 {
-                    terms.Add(string.Concat("#", word.AsSpan(i, 4)));
+                    terms.Add(Term(string.Concat("#", word.AsSpan(i, 4))));
                 }
             }
 
             if (previous is not null)
             {
-                terms.Add(previous + " " + word);
+                terms.Add(Term(previous + " " + word));
             }
 
             previous = word;
@@ -90,6 +109,12 @@ public sealed class DocumentFingerprint
         }
 
         foreach (Match match in VatId.Matches(upper)) { keys.Add("vat:" + Compact(match.Value)); }
+        foreach (Match match in OtherVatId.Matches(upper))
+        {
+            var vat = NotLetterOrDigit.Replace(match.Groups[1].Value, string.Empty);
+            if (vat.Count(char.IsDigit) >= 6) { keys.Add("vat:" + vat); }
+        }
+
         foreach (Match match in TaxNumber.Matches(source)) { keys.Add("tax:" + match.Value); }
 
         foreach (Match match in Domain.Matches(source))
@@ -113,11 +138,42 @@ public sealed class DocumentFingerprint
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(sellerVatId)) { keys.Add("vat:" + Compact(sellerVatId.ToUpperInvariant())); }
-        if (!string.IsNullOrWhiteSpace(sellerIban) && IsIban(Compact(sellerIban.ToUpperInvariant()))) { keys.Add("iban:" + Compact(sellerIban.ToUpperInvariant())); }
+        if (KeyOfTaxId(sellerVatId) is { } taxId) { keys.Add(taxId); }
+        if (KeyOfIban(sellerIban) is { } account) { keys.Add(account); }
 
-        return new DocumentFingerprint(terms, keys);
+        var mails = MailAddress.Matches(source).Select(m => "mail:" + m.Value.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
+        return new DocumentFingerprint([.. terms], keys, AddressLines(source, addressBlock), mails);
     }
+
+    /// <summary>The number a word or a pair of words has in <see cref="Terms"/> (FNV-1a).</summary>
+    public static int Term(string text)
+    {
+        var hash = 2166136261u;
+        foreach (var c in text)
+        {
+            hash = unchecked((hash ^ c) * 16777619u);
+        }
+
+        return unchecked((int)hash);
+    }
+
+    /// <summary>The key of a VAT id, or of the tax number a seller without one gives instead ("201/123/40088").</summary>
+    internal static string? KeyOfTaxId(string? value)
+    {
+        var id = Compact((value ?? string.Empty).ToUpperInvariant());
+        return id.Length < 6 ? null : char.IsLetter(id[0]) ? "vat:" + NotLetterOrDigit.Replace(id, string.Empty) : "tax:" + id;
+    }
+
+    internal static string? KeyOfIban(string? value)
+        => Compact((value ?? string.Empty).ToUpperInvariant()) is var iban && IsIban(iban) ? "iban:" + iban : null;
+
+    private static int[] AddressLines(string text, string? addressBlock)
+        => LetterLayout.AddressLines(text, addressBlock)
+            .Select(line => NameForm.Of(line))
+            .OfType<NameForm>()
+            .Where(line => line.Letters >= 5)
+            .Select(line => Term(string.Join(' ', line.Words)))
+            .Distinct().ToArray();
 
     /// <summary>A word worth comparing: three letters or more, not a number, an amount or a code that changes from letter to letter.</summary>
     private static bool IsWord(string word)
@@ -131,6 +187,8 @@ public sealed class DocumentFingerprint
 
         return digits == 0 || (digits * 3 <= word.Length && char.IsLetter(word[0]));
     }
+
+    private static readonly Regex NotLetterOrDigit = new(@"[^\p{L}\p{N}]+", RegexOptions.Compiled);
 
     private static string Compact(string value) => Regex.Replace(value, @"\s+", string.Empty);
 

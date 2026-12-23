@@ -191,6 +191,11 @@ public sealed class InvoiceDataExtractor
             .Select(r => r.No!.Trim())
             .FirstOrDefault();
 
+        string? BuyerNumber(TaxRegistrationSchemeID scheme) => descriptor.BuyerTaxRegistration?
+            .Where(r => r.SchemeID == scheme && !string.IsNullOrWhiteSpace(r.No))
+            .Select(r => r.No!.Trim())
+            .FirstOrDefault();
+
         var iban = descriptor.CreditorBankAccounts?
             .Select(a => a.IBAN?.Replace(" ", string.Empty).Trim())
             .FirstOrDefault(i => !string.IsNullOrWhiteSpace(i));
@@ -209,6 +214,11 @@ public sealed class InvoiceDataExtractor
             SellerAddress = Address(descriptor.Seller),
             BuyerName = descriptor.Buyer?.Name?.Trim(),
             BuyerAddress = Address(descriptor.Buyer),
+            BuyerVatId = BuyerNumber(TaxRegistrationSchemeID.VA),
+            BuyerTaxNumber = BuyerNumber(TaxRegistrationSchemeID.FC),
+            BuyerEmail = new[] { descriptor.BuyerElectronicAddress?.Address, descriptor.BuyerContact?.EmailAddress }
+                .Select(a => a?.Trim()).FirstOrDefault(a => a?.Contains('@') == true),
+            BuyerId = string.IsNullOrWhiteSpace(descriptor.Buyer?.ID?.ID) ? null : descriptor.Buyer.ID.ID.Trim(),
             BuyerReference = descriptor.ReferenceOrderNo?.Trim(),
             PaymentTerms = terms?.Description?.Trim(),
             Notes = descriptor.Notes?

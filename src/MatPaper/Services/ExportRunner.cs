@@ -134,10 +134,12 @@ public sealed class ExportRunner
         var query = _db.Documents.AsNoTracking()
             .Include(d => d.StorageLocation).ThenInclude(l => l!.Connection)
             .Include(d => d.Correspondent)
+            .Include(d => d.Recipient)
             .Include(d => d.DocumentType)
             .Where(d => d.UpdateState != UpdateState.Deleted && !d.IsStaged && d.RelativePath != "" && d.StorageLocationId != targetId);
 
         if (s.TagIds.Count > 0) { var tags = s.TagIds; query = query.Where(d => d.DocumentTags.Any(t => tags.Contains(t.TagId))); }
+        if (s.RecipientId is long rid) { query = query.Where(d => d.RecipientId == rid); }
         if (s.CorrespondentId is long cid) { query = query.Where(d => d.CorrespondentId == cid); }
         if (s.DocumentTypeId is long tid) { query = query.Where(d => d.DocumentTypeId == tid); }
         if (s.ProjectId is long pid) { query = query.Where(d => d.ProjectId == pid); }
@@ -159,7 +161,7 @@ public sealed class ExportRunner
             ct.ThrowIfCancellationRequested();
             var relative = _storage.BuildRelativePath(template, d.Title,
                 d.DocumentDate ?? d.FileModifiedUtc ?? d.CreateDate,
-                d.Correspondent?.Name, d.DocumentType?.Name, d.OriginalFileName, d.Token, d.GetArchiveNumber());
+                d.Correspondent?.Name, d.DocumentType?.Name, d.OriginalFileName, d.Token, d.GetArchiveNumber(), d.Recipient?.Name);
 
             // Two documents that end up on the same path: the later one gets its id in the name.
             if (!used.Add(relative))

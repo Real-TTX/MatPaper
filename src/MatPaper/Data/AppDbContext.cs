@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<UserSession> UserSessions => Set<UserSession>();
     public DbSet<StorageLocation> StorageLocations => Set<StorageLocation>();
     public DbSet<Correspondent> Correspondents => Set<Correspondent>();
+    public DbSet<Recipient> Recipients => Set<Recipient>();
     public DbSet<Tag> Tags => Set<Tag>();
     public DbSet<BlockedDocument> BlockedDocuments => Set<BlockedDocument>();
     public DbSet<Project> Projects => Set<Project>();
@@ -57,6 +58,7 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<UserSession>().ToTable("UserSession");
         modelBuilder.Entity<StorageLocation>().ToTable("StorageLocation");
         modelBuilder.Entity<Correspondent>().ToTable("Correspondent");
+        modelBuilder.Entity<Recipient>().ToTable("Recipient");
         modelBuilder.Entity<Tag>().ToTable("Tag");
         modelBuilder.Entity<Project>().ToTable("Project");
         modelBuilder.Entity<DocumentType>().ToTable("DocumentType");
@@ -138,6 +140,10 @@ public class AppDbContext : DbContext
 
         modelBuilder.Entity<Document>()
             .HasIndex(d => d.ImportTaskId);
+
+        modelBuilder.Entity<Document>()
+            .Property(d => d.Recognition)
+            .HasColumnType("jsonb");
 
         modelBuilder.Entity<ShareLink>()
             .HasIndex(s => s.Token)

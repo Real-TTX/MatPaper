@@ -304,7 +304,7 @@ public sealed class NameService(AppDbContext db, CurrentUser user, IStringLocali
 public static class NameRefusalPages
 {
     /// <summary>
-    /// Null when there is none; else the page again with the message at <c>Input.Name</c> (a wrong or taken name), a 404 or a 403. <paramref name="render"/>
+    /// Null when there is none; else the page again with the message at its field (<c>Input.Name</c> for a wrong or taken name), a 404 or a 403. <paramref name="render"/>
     /// fills what the page shows besides the form before it is shown again.
     /// </summary>
     public static Microsoft.AspNetCore.Mvc.IActionResult? Refused(this Microsoft.AspNetCore.Mvc.RazorPages.PageModel page, NameRefusal? refusal, Action? render = null)
@@ -318,7 +318,9 @@ public static class NameRefusalPages
             case NameProblem.Forbidden:
                 return page.Forbid();
             default:
-                page.ModelState.AddModelError("Input.Name", refusal.Message);
+                // at its field: "vatIds" is Input.VatIds
+                var field = string.IsNullOrEmpty(refusal.Field) ? "Name" : char.ToUpperInvariant(refusal.Field[0]) + refusal.Field[1..];
+                page.ModelState.AddModelError("Input." + field, refusal.Message);
                 render?.Invoke();
                 return page.Page();
         }

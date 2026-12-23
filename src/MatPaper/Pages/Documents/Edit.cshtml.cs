@@ -647,7 +647,8 @@ public class EditModel : PageModel
             {
                 var effectiveDate = Input.DocumentDate ?? document.FileModifiedUtc ?? document.CreateDate;
                 var desiredRelativePath = _storage.BuildRelativePath(
-                    newLoc, title, effectiveDate, correspondentName, documentTypeName, document.OriginalFileName, document.Token, archiveNumber);
+                    newLoc, title, effectiveDate, correspondentName, documentTypeName, document.OriginalFileName, document.Token, archiveNumber,
+                    document.RecipientId is long rid ? await _db.Recipients.Where(r => r.Id == rid).Select(r => r.Name).FirstOrDefaultAsync() : null);
 
                 try
                 {

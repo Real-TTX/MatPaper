@@ -25,6 +25,7 @@ public class FilesystemImportSettings
     public string? MoveToPath { get; set; }
 
     public long? StorageLocationId { get; set; }
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
@@ -95,6 +96,7 @@ public class MailImportSettings
     public string? MoveToFolder { get; set; }
 
     public long? StorageLocationId { get; set; }
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
@@ -147,6 +149,7 @@ public class SmbImportSettings
     public string? MoveToPath { get; set; }
 
     public long? StorageLocationId { get; set; }
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }
@@ -202,6 +205,7 @@ public class BackupSettings
 public class DocumentExportSettings
 {
     public List<long> TagIds { get; set; } = new();
+    public long? RecipientId { get; set; }
     public long? CorrespondentId { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? ProjectId { get; set; }

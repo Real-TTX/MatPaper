@@ -44,6 +44,9 @@ public class ImportGroup : BaseEntity
 
     public long? ProjectId { get; set; }
 
+    /// <summary>The fixed recipient of every document of the group (<see cref="Recipient"/>).</summary>
+    public long? RecipientId { get; set; }
+
     /// <summary>Comma-separated tag ids added to every document of the group.</summary>
     public string? TagIds { get; set; }
 

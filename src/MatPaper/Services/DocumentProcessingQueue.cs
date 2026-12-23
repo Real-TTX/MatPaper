@@ -16,7 +16,22 @@ public sealed class DocumentProcessingQueue
             SingleWriter = false
         });
 
+    private readonly Channel<long> _recognition =
+        Channel.CreateUnbounded<long>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+
     private long _running;
+
+    /// <summary>
+    /// Documents whose text is known and whose fields are recognised again (a recipient was added, a rule changed): no file is read and nothing a person
+    /// decided is touched. Worked on whenever no new document waits.
+    /// </summary>
+    public void EnqueueRecognition(long documentId) => _recognition.Writer.TryWrite(documentId);
+
+    public ChannelReader<long> RecognitionReader => _recognition.Reader;
 
     public void Enqueue(long documentId) => _channel.Writer.TryWrite(documentId);
 

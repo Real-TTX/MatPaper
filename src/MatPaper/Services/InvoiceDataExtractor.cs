@@ -34,6 +34,12 @@ public sealed record InvoiceData(
     public string? SellerAddress { get; init; }
     public string? BuyerName { get; init; }
     public string? BuyerAddress { get; init; }
+    public string? BuyerVatId { get; init; }
+    public string? BuyerTaxNumber { get; init; }
+    public string? BuyerEmail { get; init; }
+
+    /// <summary>The number the seller knows the buyer by.</summary>
+    public string? BuyerId { get; init; }
 
     /// <summary>The buyer's reference; for German public bodies the Leitweg-ID.</summary>
     public string? BuyerReference { get; init; }

@@ -67,12 +67,13 @@ public sealed class DocumentAlignService
             .Select(d => new
             {
                 d.Id, d.Token, d.Title, d.OriginalFileName, d.RelativePath, d.DocumentDate, d.FileModifiedUtc, d.CreateDate,
-                d.CorrespondentId, d.DocumentTypeId, d.Origin, d.ArchiveSerialNumber, d.ArchiveNumberPrefix
+                d.CorrespondentId, d.DocumentTypeId, d.RecipientId, d.Origin, d.ArchiveSerialNumber, d.ArchiveNumberPrefix
             })
             .ToListAsync(ct);
 
         var correspondents = await _db.Correspondents.AsNoTracking().ToDictionaryAsync(c => c.Id, c => c.Name, ct);
         var types = await _db.DocumentTypes.AsNoTracking().ToDictionaryAsync(t => t.Id, t => t.Name, ct);
+        var recipients = await _db.Recipients.AsNoTracking().ToDictionaryAsync(r => r.Id, r => r.Name, ct);
 
         var items = new List<AlignItem>();
         var skippedFound = 0;
@@ -83,7 +84,8 @@ public sealed class DocumentAlignService
                 location, d.Title, d.DocumentDate ?? d.FileModifiedUtc ?? d.CreateDate,
                 d.CorrespondentId is long cid && correspondents.TryGetValue(cid, out var cn) ? cn : null,
                 d.DocumentTypeId is long tid && types.TryGetValue(tid, out var tn) ? tn : null,
-                d.OriginalFileName, d.Token, d.ArchiveSerialNumber is long number ? new ArchiveNumber(d.ArchiveNumberPrefix ?? string.Empty, number) : null);
+                d.OriginalFileName, d.Token, d.ArchiveSerialNumber is long number ? new ArchiveNumber(d.ArchiveNumberPrefix ?? string.Empty, number) : null,
+                d.RecipientId is long rid && recipients.TryGetValue(rid, out var rn) ? rn : null);
 
             if (string.Equals(desired, d.RelativePath, StringComparison.Ordinal))
             {

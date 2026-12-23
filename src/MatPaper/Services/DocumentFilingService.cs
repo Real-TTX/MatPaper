@@ -83,6 +83,8 @@ public sealed class DocumentFilingService(
                 .ConfigureAwait(false);
         }
 
+        var recipientName = await RecipientNameAsync(document.RecipientId, ct).ConfigureAwait(false);
+
         string? documentTypeName = null;
         if (document.DocumentTypeId is long documentTypeId)
         {
@@ -105,7 +107,8 @@ public sealed class DocumentFilingService(
             documentTypeName,
             document.OriginalFileName,
             document.Token,
-            document.GetArchiveNumber());
+            document.GetArchiveNumber(),
+            recipientName);
 
         // Files MatPaper never placed itself live in folders the user created. Moving one on
         // request is fine; tidying up the folders around it is not.
@@ -209,7 +212,8 @@ public sealed class DocumentFilingService(
                 var desired = storage.BuildRelativePath(
                     location, document.Title,
                     document.DocumentDate ?? document.FileModifiedUtc ?? document.CreateDate,
-                    correspondentName, typeName, document.OriginalFileName, document.Token, document.GetArchiveNumber());
+                    correspondentName, typeName, document.OriginalFileName, document.Token, document.GetArchiveNumber(),
+                    await RecipientNameAsync(document.RecipientId, ct).ConfigureAwait(false));
 
                 oldPath = document.RelativePath;
                 var newPath = await storage.MoveAsync(location, oldPath, desired, ct, cleanupEmptyDirectories: true).ConfigureAwait(false);
@@ -290,6 +294,11 @@ public sealed class DocumentFilingService(
             .FirstOrDefaultAsync(ct)
             .ConfigureAwait(false);
     }
+
+    private async Task<string?> RecipientNameAsync(long? recipientId, CancellationToken ct)
+        => recipientId is long id
+            ? await db.Recipients.AsNoTracking().Where(r => r.Id == id).Select(r => r.Name).FirstOrDefaultAsync(ct).ConfigureAwait(false)
+            : null;
 
     /// <summary>Replaces the document's tag links with exactly <paramref name="desiredTagIds"/> (DocumentTags must be loaded).</summary>
     public void SyncTags(Document document, IEnumerable<long> desiredTagIds, DateTime now, long? actingUserId)

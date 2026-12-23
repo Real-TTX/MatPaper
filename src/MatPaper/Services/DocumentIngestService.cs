@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using MatPaper.Data;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -94,7 +95,9 @@ public sealed class DocumentIngestService(
         long? importTaskId = null,
         DocumentSidecar? sidecar = null,
         ArchiveNumber? archiveNumber = null,
-        string? knownContentHash = null)
+        string? knownContentHash = null,
+        long? recipientId = null,
+        DocumentSource? source = null)
     {
         ArgumentNullException.ThrowIfNull(content);
 
@@ -266,7 +269,10 @@ public sealed class DocumentIngestService(
                 documentTypeName,
                 safeFileName,
                 token,
-                assignedNumber);
+                assignedNumber,
+                recipientId is long rid
+                    ? await db.Recipients.Where(r => r.Id == rid).Select(r => r.Name).FirstOrDefaultAsync(ct).ConfigureAwait(false)
+                    : null);
 
             actualRelativePath = await storage
                 .SaveNewAsync(location!, desiredRelativePath, buffer, ct)
@@ -280,6 +286,7 @@ public sealed class DocumentIngestService(
             DocumentDate = null,
             DocumentTypeId = documentTypeId,
             CorrespondentId = correspondentId,
+            RecipientId = recipientId,
             ProjectId = projectId,
             StorageLocationId = location?.Id,
             IsStaged = stage,
@@ -296,6 +303,12 @@ public sealed class DocumentIngestService(
             Origin = origin,
             ImportTaskId = importTaskId,
             ReviewState = reviewState,
+            IsAutoFiled = reviewState == ReviewState.Reviewed && sidecar is null,
+            SourceFrom = source?.From,
+            SourceTo = source?.To,
+            SourceSubject = source?.Subject,
+            SourceDateUtc = source?.DateUtc,
+            SourcePath = source?.Path,
             PageCount = 0,
             OcrState = OcrState.Pending,
             UpdateState = UpdateState.Created,
@@ -325,6 +338,8 @@ public sealed class DocumentIngestService(
         {
             await sidecars.ApplyAsync(document, sidecar, actingUserId, ct).ConfigureAwait(false);
         }
+
+        NoteGiven(document, title, sidecar is not null);
 
         if (invoiceXml is not null)
         {
@@ -367,6 +382,29 @@ public sealed class DocumentIngestService(
         return IngestResult.Created(document.Id, document.GetArchiveNumber(), refusedNumber);
     }
 
+    /// <summary>What came with the document (chosen at the upload, preset by the import rule, in the metadata file) is no guess: the recognition leaves it alone.</summary>
+    private static void NoteGiven(Document document, string fileTitle, bool fromSidecar)
+    {
+        var byPerson = !fromSidecar && document.Origin is DocumentOrigin.Upload or DocumentOrigin.CameraScan;
+        var note = byPerson ? RecognitionNote.ByUser : new RecognitionNote { Source = RecognitionSource.Import, Kind = ReasonKind.Rule };
+        var notes = RecognitionNotes.Of(document);
+        void Given(string field, bool given) { if (given) { notes.Set(field, note); } }
+
+        Given(RecognitionField.Recipient, document.RecipientId is not null);
+        Given(RecognitionField.Correspondent, document.CorrespondentId is not null || document.Correspondent is not null);
+        Given(RecognitionField.Type, document.DocumentTypeId is not null || document.DocumentType is not null);
+        Given(RecognitionField.Project, document.ProjectId is not null || document.Project is not null);
+        Given(RecognitionField.Date, document.DocumentDate is not null);
+        Given(RecognitionField.Location, document.StorageLocationId is not null);
+        Given(RecognitionField.Title, document.Title != fileTitle);
+        foreach (var link in document.DocumentTags.Where(t => t.TagId > 0))
+        {
+            notes.Set(RecognitionField.Tag(link.TagId), note);
+        }
+
+        notes.SaveTo(document);
+    }
+
     /// <summary>True when a save failed because of the unique index on the archive number.</summary>
     internal static bool IsNumberTaken(DbUpdateException ex)
         => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } pg
@@ -375,7 +413,8 @@ public sealed class DocumentIngestService(
     /// <summary>Where and for whom a file is ingested: what stays the same for every document of a file or an archive.</summary>
     private sealed record Target(
         long? StorageLocationId, long? CorrespondentId, long? DocumentTypeId, long? ProjectId, IReadOnlyCollection<long> TagIds,
-        long? ActingUserId, ReviewState ReviewState, bool IsCommon, DocumentOrigin Origin, long? ImportTaskId);
+        long? ActingUserId, ReviewState ReviewState, bool IsCommon, DocumentOrigin Origin, long? ImportTaskId,
+        long? RecipientId, DocumentSource? Source);
 
     /// <summary>
     /// Ingests a file that may be an archive: a .zip is opened and each document in it is ingested like a file of its
@@ -406,10 +445,12 @@ public sealed class DocumentIngestService(
         DocumentOrigin origin = DocumentOrigin.Upload,
         long? importTaskId = null,
         DocumentSidecar? sidecar = null,
-        IReadOnlyCollection<string>? archiveExtensions = null)
+        IReadOnlyCollection<string>? archiveExtensions = null,
+        long? recipientId = null,
+        DocumentSource? source = null)
     {
         var target = new Target(
-            storageLocationId, correspondentId, documentTypeId, projectId, tagIds, actingUserId, reviewState, isCommon, origin, importTaskId);
+            storageLocationId, correspondentId, documentTypeId, projectId, tagIds, actingUserId, reviewState, isCommon, origin, importTaskId, recipientId, source);
         var options = config.ResolveBarcodeOptions();
 
         if (!DocumentArchive.IsArchive(originalFileName))
@@ -437,7 +478,8 @@ public sealed class DocumentIngestService(
 
             var result = await IngestAsync(
                 content, originalFileName, storageLocationId, correspondentId, documentTypeId, projectId, tagIds,
-                actingUserId, ct, reviewState, isCommon, origin, importTaskId, sidecar).ConfigureAwait(false);
+                actingUserId, ct, reviewState, isCommon, origin, importTaskId, sidecar,
+                recipientId: recipientId, source: source).ConfigureAwait(false);
             single.Add(originalFileName, result);
             return single;
         }
@@ -466,7 +508,8 @@ public sealed class DocumentIngestService(
                             await using var stream = new MemoryStream(item.Content!, writable: false);
                             var result = await IngestAsync(
                                 stream, item.Name, storageLocationId, correspondentId, documentTypeId, projectId, tagIds,
-                                actingUserId, ct, reviewState, isCommon, origin, importTaskId, item.Sidecar).ConfigureAwait(false);
+                                actingUserId, ct, reviewState, isCommon, origin, importTaskId, item.Sidecar,
+                                recipientId: recipientId, source: source).ConfigureAwait(false);
                             batch.Add(item.Label, result);
                             storageLeft = result.Status != IngestStatus.NoStorage;
                         }
@@ -578,7 +621,8 @@ public sealed class DocumentIngestService(
         return await IngestAsync(
             stream, name, target.StorageLocationId, target.CorrespondentId, target.DocumentTypeId, target.ProjectId, target.TagIds,
             target.ActingUserId, ct, target.ReviewState, target.IsCommon, target.Origin, target.ImportTaskId,
-            sidecar: null, archiveNumber: archiveNumber, knownContentHash: contentHash).ConfigureAwait(false);
+            sidecar: null, archiveNumber: archiveNumber, knownContentHash: contentHash,
+            recipientId: target.RecipientId, source: target.Source).ConfigureAwait(false);
     }
 
     /// <summary>"3-5" or "7": the pages of a run as a person writes them.</summary>

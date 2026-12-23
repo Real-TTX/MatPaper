@@ -176,7 +176,8 @@ public sealed class DocumentStorageService
         string? documentTypeName,
         string originalFileName,
         Guid? documentToken = null,
-        ArchiveNumber? archiveNumber = null)
+        ArchiveNumber? archiveNumber = null,
+        string? recipientName = null)
     {
         ArgumentNullException.ThrowIfNull(loc);
 
@@ -185,6 +186,7 @@ public sealed class DocumentStorageService
         // Words for a missing value follow the instance language (System, Settings), not the request.
         var german = !string.Equals(_config.Display?.Culture, "en-US", StringComparison.OrdinalIgnoreCase);
         var (noCorrespondent, noType, noTitle) = german ? ("Unsortiert", "Ohne Typ", "Ohne Titel") : ("Unsorted", "Unfiled", "Untitled");
+        var noRecipient = german ? "Ohne Empfänger" : "No recipient";
 
         var titleValue = string.IsNullOrWhiteSpace(title)
             ? Path.GetFileNameWithoutExtension(originalFileName ?? string.Empty)
@@ -192,6 +194,7 @@ public sealed class DocumentStorageService
 
         var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            ["{Recipient}"] = SanitizeTokenValue(string.IsNullOrWhiteSpace(recipientName) ? noRecipient : recipientName),
             ["{Correspondent}"] = SanitizeTokenValue(string.IsNullOrWhiteSpace(correspondentName) ? noCorrespondent : correspondentName),
             ["{Year}"] = date.ToString("yyyy"),
             ["{Month}"] = date.ToString("MM"),

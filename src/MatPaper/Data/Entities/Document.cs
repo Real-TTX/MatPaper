@@ -10,6 +10,9 @@ public class Document : BaseEntity
     public DateTime? DocumentDate { get; set; }
     public long? DocumentTypeId { get; set; }
     public long? CorrespondentId { get; set; }
+
+    /// <summary>For whom the document is (<see cref="Data.Recipient"/>): one of the companies of this archive or the private household.</summary>
+    public long? RecipientId { get; set; }
     public long? ProjectId { get; set; }
     /// <summary>
     /// The location the file is filed in — or, while <see cref="IsStaged"/> is true, the
@@ -76,6 +79,31 @@ public class Document : BaseEntity
     /// <summary>Whether the auto-suggested metadata still needs confirmation in the inbox.</summary>
     public ReviewState ReviewState { get; set; } = ReviewState.Pending;
 
+    /// <summary>
+    /// Filed by an import rule past the inbox: nobody has looked at what the recognition found, so nothing is learned from it. A person who saves or confirms
+    /// the document sets it back.
+    /// </summary>
+    public bool IsAutoFiled { get; set; }
+
+    /// <summary>Where each field got its value from and why (JSON, see <see cref="Services.Recognition.RecognitionNotes"/>).</summary>
+    public string? Recognition { get; set; }
+
+    /// <summary>The address field of the first page, one line per line, when the text recognition could tell it from the rest.</summary>
+    public string? AddressBlock { get; set; }
+
+    // ---- where an imported document came from: hints for the recognition (Services.DocumentSource)
+
+    /// <summary>The sender of the mail it was attached to.</summary>
+    public string? SourceFrom { get; set; }
+
+    /// <summary>The addresses the mail went to (To, Cc, Delivered-To), comma-separated.</summary>
+    public string? SourceTo { get; set; }
+    public string? SourceSubject { get; set; }
+    public DateTime? SourceDateUtc { get; set; }
+
+    /// <summary>The folder below the watched one (or in the archive) the file lay in.</summary>
+    public string? SourcePath { get; set; }
+
     /// <summary>Invoice number extracted from a structured e-invoice (XRechnung/ZUGFeRD), if any.</summary>
     public string? InvoiceNumber { get; set; }
 
@@ -104,6 +132,7 @@ public class Document : BaseEntity
     public NpgsqlTsVector? SearchVector { get; set; }
     public DocumentType? DocumentType { get; set; }
     public Correspondent? Correspondent { get; set; }
+    public Recipient? Recipient { get; set; }
     public Project? Project { get; set; }
     public StorageLocation? StorageLocation { get; set; }
     public User? Owner { get; set; }

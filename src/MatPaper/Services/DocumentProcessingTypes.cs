@@ -11,4 +11,10 @@ public sealed class TextExtractionResult
     public int PageCount { get; set; }
 
     public bool UsedOcr { get; set; }
+
+    /// <summary>The address field of the first page (who the letter is to, one line per line); null when it could not be told from the rest.</summary>
+    public string? AddressBlock { get; set; }
+
+    /// <summary>Why the text could not be read, or only in part; null when all went well.</summary>
+    public string? Error { get; set; }
 }

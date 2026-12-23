@@ -66,6 +66,7 @@ builder.Services.AddScoped<DocumentIngestService>();
 builder.Services.AddScoped<DocumentFilingService>();
 builder.Services.AddScoped<DocumentActions>();
 builder.Services.AddScoped<NameService>();
+builder.Services.AddScoped<RecipientService>();
 builder.Services.AddScoped<DocumentSidecarService>();
 builder.Services.AddScoped<ArchiveNumberService>();
 builder.Services.AddScoped<DocumentAlignService>();
@@ -74,6 +75,8 @@ builder.Services.AddSingleton<InvoiceDataExtractor>();
 builder.Services.AddSingleton<InvoicePdfRenderer>();
 builder.Services.AddSingleton<LearnedSuggestions>();
 builder.Services.AddScoped<DocumentAnalysisService>();
+builder.Services.AddScoped<MatPaper.Services.Recognition.RecipientPresets>();
+builder.Services.AddScoped<MatPaper.Services.Recognition.RecognitionJobs>();
 builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();
 

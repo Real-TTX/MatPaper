@@ -316,6 +316,9 @@ namespace MatPaper.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<string>("AddressBlock")
+                        .HasColumnType("text");
+
                     b.Property<string>("ArchiveNumberPrefix")
                         .HasMaxLength(8)
                         .HasColumnType("character varying(8)");
@@ -371,6 +374,9 @@ namespace MatPaper.Migrations
                     b.Property<string>("InvoiceNumber")
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsAutoFiled")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsCommon")
                         .HasColumnType("boolean");
 
@@ -405,6 +411,12 @@ namespace MatPaper.Migrations
                     b.Property<long?>("ProjectId")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("RecipientId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Recognition")
+                        .HasColumnType("jsonb");
+
                     b.Property<string>("RelativePath")
                         .IsRequired()
                         .HasColumnType("text");
@@ -422,6 +434,21 @@ namespace MatPaper.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("SellerVatId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("SourceDateUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SourceFrom")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourcePath")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceSubject")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SourceTo")
                         .HasColumnType("text");
 
                     b.Property<long?>("StorageLocationId")
@@ -462,6 +489,8 @@ namespace MatPaper.Migrations
                     b.HasIndex("OwnerId");
 
                     b.HasIndex("ProjectId");
+
+                    b.HasIndex("RecipientId");
 
                     b.HasIndex("SearchVector");
 
@@ -778,6 +807,9 @@ namespace MatPaper.Migrations
                     b.Property<long?>("ProjectId")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("RecipientId")
+                        .HasColumnType("bigint");
+
                     b.Property<bool>("SkipInbox")
                         .HasColumnType("boolean");
 
@@ -950,6 +982,74 @@ namespace MatPaper.Migrations
                         .IsUnique();
 
                     b.ToTable("ProjectShare", (string)null);
+                });
+
+            modelBuilder.Entity("MatPaper.Data.Recipient", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreateDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("CreateUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CustomerNumbers")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Emails")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Ibans")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("OtherNames")
+                        .HasColumnType("text");
+
+                    b.Property<long?>("ProjectId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("StorageLocationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TagIds")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TaxNumbers")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdateDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UpdateState")
+                        .HasColumnType("integer");
+
+                    b.Property<long?>("UpdateUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("VatIds")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Recipient", (string)null);
                 });
 
             modelBuilder.Entity("MatPaper.Data.Role", b =>
@@ -1371,6 +1471,10 @@ namespace MatPaper.Migrations
                         .WithMany()
                         .HasForeignKey("ProjectId");
 
+                    b.HasOne("MatPaper.Data.Recipient", "Recipient")
+                        .WithMany()
+                        .HasForeignKey("RecipientId");
+
                     b.HasOne("MatPaper.Data.StorageLocation", "StorageLocation")
                         .WithMany()
                         .HasForeignKey("StorageLocationId");
@@ -1382,6 +1486,8 @@ namespace MatPaper.Migrations
                     b.Navigation("Owner");
 
                     b.Navigation("Project");
+
+                    b.Navigation("Recipient");
 
                     b.Navigation("StorageLocation");
                 });

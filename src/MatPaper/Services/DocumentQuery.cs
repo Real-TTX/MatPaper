@@ -12,6 +12,9 @@ public sealed record DocumentFilter
 {
     public string? Search { get; init; }
     public IReadOnlyCollection<long> CorrespondentIds { get; init; } = [];
+
+    /// <summary>Recipients; 0 stands for the documents without one.</summary>
+    public IReadOnlyCollection<long> RecipientIds { get; init; } = [];
     public IReadOnlyCollection<long> DocumentTypeIds { get; init; } = [];
     public IReadOnlyCollection<long> TagIds { get; init; } = [];
 
@@ -163,6 +166,14 @@ public static class DocumentQuery
             "without" => query.Where(d => d.GrossAmount == null),
             _ => query,
         };
+
+        if (filter.RecipientIds.Count > 0)
+        {
+            var ids = filter.RecipientIds.ToList();
+            var withNone = ids.Contains(0);
+            query = query.Where(d => (withNone && d.RecipientId == null)
+                || (d.RecipientId.HasValue && ids.Contains(d.RecipientId.Value)));
+        }
 
         if (filter.CorrespondentIds.Count > 0)
         {

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using MatPaper.Data;
 using MatPaper.Services;
+using MatPaper.Services.Recognition;
 
 namespace MatPaper.Pages;
 
@@ -31,14 +32,14 @@ public class QuickCreateModel : PageModel
     /// <summary>Names a document's text suggests for its correspondent; an entry that exists already comes with its id.</summary>
     public async Task<IActionResult> OnGetSuggestAsync(long documentId)
     {
-        var text = await _db.Documents.AsNoTracking()
+        var document = await _db.Documents.AsNoTracking()
             .AccessibleTo(_currentUser)
             .Where(d => d.Id == documentId)
-            .Select(d => d.OcrText)
+            .Select(d => new { d.OcrText, d.RecipientId })
             .FirstOrDefaultAsync();
 
         var known = await LoadKnownAsync();
-        return new JsonResult(new { ok = true, items = Describe(text, known) });
+        return new JsonResult(new { ok = true, items = Describe(document?.OcrText, document?.RecipientId, known) });
     }
 
     /// <summary>The same for a list of documents (the inbox asks once for the whole page).</summary>
@@ -49,29 +50,55 @@ public class QuickCreateModel : PageModel
         var texts = await _db.Documents.AsNoTracking()
             .AccessibleTo(_currentUser)
             .Where(d => wanted.Contains(d.Id))
-            .Select(d => new { d.Id, d.OcrText })
+            .Select(d => new { d.Id, d.OcrText, d.RecipientId })
             .ToListAsync();
 
         var known = await LoadKnownAsync();
-        var result = texts.ToDictionary(t => t.Id.ToString(), t => Describe(t.OcrText, known));
+        var result = texts.ToDictionary(t => t.Id.ToString(), t => Describe(t.OcrText, t.RecipientId, known));
         return new JsonResult(new { ok = true, documents = result });
     }
 
-    private async Task<List<(long Id, string Name)>> LoadKnownAsync()
-        => (await _db.Correspondents.AsNoTracking()
+    /// <summary>The names there are: the correspondents, and the recipients with every spelling of theirs.</summary>
+    private sealed record Known(List<(long Id, string Name)> Correspondents, List<(long Id, string Name)> Recipients);
+
+    private async Task<Known> LoadKnownAsync()
+    {
+        var correspondents = await _db.Correspondents.AsNoTracking()
             .Where(c => c.UpdateState != UpdateState.Deleted)
             .Select(c => new { c.Id, c.Name })
-            .ToListAsync()).Select(c => (c.Id, c.Name)).ToList();
+            .ToListAsync();
+        var recipients = await _db.Recipients.AsNoTracking()
+            .Where(r => r.UpdateState != UpdateState.Deleted)
+            .Select(r => new { r.Id, r.Name, r.OtherNames })
+            .ToListAsync();
 
-    private static List<object> Describe(string? text, List<(long Id, string Name)> known)
-        => CorrespondentSuggester.Suggest(text).Select(name =>
+        return new Known(
+            correspondents.Select(c => (c.Id, c.Name)).ToList(),
+            recipients.SelectMany(r => RecipientProfile.Lines(r.OtherNames).Prepend(r.Name).Select(name => (r.Id, name))).ToList());
+    }
+
+    private static List<object> Describe(string? text, long? recipientId, Known known)
+    {
+        var items = new List<object>();
+        foreach (var name in CorrespondentSuggester.Suggest(text))
         {
+            var correspondent = known.Correspondents.Where(c => CorrespondentSuggester.SameName(c.Name, name)).Cast<(long Id, string Name)?>().FirstOrDefault();
+
+            // The document is for them, not from them. (One company of the archive may still write to another: then it is a correspondent already.)
+            var own = known.Recipients.Where(r => CorrespondentSuggester.SameName(r.Name, name)).Select(r => r.Id).ToList();
+            if (own.Count > 0 && (correspondent is null || (recipientId is long id && own.Contains(id))))
+            {
+                continue;
+            }
+
             // the toolkit's picker reads { value } for an entry that exists and { name } for a name it can create
-            var hit = known.Cast<(long Id, string Name)?>().FirstOrDefault(k => CorrespondentSuggester.SameName(k!.Value.Name, name));
-            return hit is { } existing
-                ? (object)new { value = existing.Id.ToString(global::System.Globalization.CultureInfo.InvariantCulture), name = existing.Name }
-                : new { name };
-        }).ToList();
+            items.Add(correspondent is { } existing
+                ? new { value = existing.Id.ToString(global::System.Globalization.CultureInfo.InvariantCulture), name = existing.Name }
+                : new { name });
+        }
+
+        return items;
+    }
 
     public async Task<IActionResult> OnPostAsync(string kind, string name)
     {

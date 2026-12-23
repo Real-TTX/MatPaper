@@ -20,7 +20,7 @@ public sealed class RecognitionBenchmarkTests(ITestOutputHelper output)
 {
     private enum Outcome { Hit, Wrong, Silent, Guess, RightlySilent }
 
-    /// <summary>Counted like docs/LEARNING.md: a wrong value costs the user more than an empty field.</summary>
+    /// <summary>Counted like docs/RECOGNITION.md: a wrong value costs the user more than an empty field.</summary>
     private readonly record struct Score(int Known, int Hit, int Wrong, int Unknown, int Guess)
     {
         public int Silent => Known - Hit - Wrong;

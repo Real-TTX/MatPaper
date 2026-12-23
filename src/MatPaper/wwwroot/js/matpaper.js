@@ -1,6 +1,6 @@
 // MatPaper - the few behaviours of the app that the MatUi toolkit (wwwroot/matui) does not bring: the service worker of the PWA, a busy mark on
-// a form that is on its way, rows that open their page, the share sheet for files in the installed app, archive numbers, the preview of the
-// appearance page. Everything else (menu, theme, dialogs, pickers, validation, tabs) is the toolkit's; texts come from the server as data attributes.
+// a form that is on its way, rows that open their page, the share sheet for files in the installed app, archive numbers, the fields of a document
+// (suggestions, the reasons of the recognition, the presets of its recipient), the preview of the appearance page. Everything else (menu, theme, dialogs, pickers, validation, tabs) is the toolkit's; texts come from the server as data attributes.
 (function () {
     "use strict";
 
@@ -309,8 +309,8 @@
 
     // ---- Suggestions for the correspondent of a document: the picker carries data-mp-suggest-doc="<id of the document>"; the names its text suggests are asked
     // for once for all the pickers of the page and handed to the toolkit, which shows them above the list ("Suggestions") and says on the closed field how many there are.
-    function wireSuggestions() {
-        var pickers = Array.prototype.slice.call(doc.querySelectorAll(".mat-picker[data-mp-suggest-doc]"));
+    function suggestCorrespondents(scope) {
+        var pickers = Array.prototype.slice.call(scope.querySelectorAll(".mat-picker[data-mp-suggest-doc]"));
         if (pickers.length === 0 || !window.MatUi || !window.MatUi.picker || !window.MatUi.picker.suggest) { return; }
         var ids = pickers.map(function (p) { return p.getAttribute("data-mp-suggest-doc"); }).filter(function (id, i, all) { return all.indexOf(id) === i; });
         fetch("/QuickCreate?handler=SuggestMany&ids=" + ids.join(","), { credentials: "same-origin", headers: { Accept: "application/json" } })
@@ -325,13 +325,183 @@
             .catch(function () { /* no suggestions: the list is all there is */ });
     }
 
-    // ---- What the other scripts of the app (viewer, drop, scanner ...) need from the page: an icon of the inlined sprite and a text of the page.
+    // ---- The value a form posts for a field: of its input, or of the radio button that is chosen.
+    function fieldValue(form, name) {
+        var field = form.elements.namedItem(name);
+        return field ? String(field.value) : "";
+    }
+
+    function listOf(value) { return (value || "").split(",").filter(Boolean); }
+
+    // ---- The reasons of the recognition (_FieldReason): a line is about one value. It goes as soon as the field holds another one, and is back with the value.
+    function syncReasons(form) {
+        form.querySelectorAll("[data-reason]").forEach(function (box) {
+            var shown = 0;
+            box.querySelectorAll("[data-reason-for]").forEach(function (line) {
+                var name = line.getAttribute("data-reason-for");
+                var about = line.getAttribute("data-reason-value");
+                var value = name ? fieldValue(form, name) : about;
+                var holds = line.getAttribute("data-reason-list") === "true" ? listOf(value).indexOf(about) >= 0 : value.trim() === about.trim();
+                line.hidden = !holds;
+                if (holds) { shown++; }
+            });
+            box.hidden = shown === 0;
+        });
+    }
+
+    function wireReasons() {
+        ["input", "change"].forEach(function (kind) {
+            doc.addEventListener(kind, function (event) {
+                var form = event.target && event.target.form;
+                if (form) { syncReasons(form); }
+            });
+        });
+        // a browser that comes back to the page fills the fields with what was typed before
+        window.addEventListener("pageshow", function () { Array.prototype.forEach.call(doc.forms, syncReasons); });
+    }
+
+    // ---- The presets of a recipient (tags, project, storage location) in a form with [data-presets]: another recipient takes back what the one before had
+    // brought and brings its own, into what is empty and never against what the person chose (Services/Recognition/RecipientPresets does the same on the server).
+    function presetsOf(id) {
+        var el = id ? doc.querySelector('[data-recipient-presets] [data-recipient="' + id + '"]') : null;
+        return {
+            name: el ? el.getAttribute("data-name") : "",
+            tags: el ? listOf(el.getAttribute("data-tags")) : [],
+            project: el ? el.getAttribute("data-project") || "" : "",
+            location: el ? el.getAttribute("data-location") || "" : ""
+        };
+    }
+
+    // the name of a value a picker or a select offers; null: it does not offer it (a project the person may not see)
+    function optionText(field, value) {
+        if (!field) { return null; }
+        var offered = field.options
+            ? Array.prototype.filter.call(field.options, function (o) { return o.value === value; })[0]
+            : field.closest(".mat-picker") && Array.prototype.filter.call(field.closest(".mat-picker").querySelectorAll("[data-value]"), function (o) { return o.getAttribute("data-value") === value; })[0];
+        return offered ? (offered.querySelector(".mat-picker__name") || offered).textContent.trim() : null;
+    }
+
+    function setField(field, value) {
+        if (field.value === value) { return; }
+        if (field.classList.contains("mat-picker__input")) { window.MatUi.picker.set(field, value); return; }
+        field.value = value;
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    function presetState(form) {
+        if (form._mpPresets) { return form._mpPresets; }
+        var el = form.querySelector("[data-presets]");
+        if (!el) { return null; }
+        function field(kind) { return form.elements.namedItem(el.getAttribute("data-" + kind + "-input")); }
+        function says(what) { return el.getAttribute("data-" + what) === "true"; }
+        var state = {
+            el: el,
+            recipient: field("recipient"), tags: field("tags"), project: field("project"), location: field("location"),
+            givenTags: listOf(el.getAttribute("data-given-tags")),
+            refusedTags: listOf(el.getAttribute("data-refused-tags")),
+            givenProject: says("given-project"), keepProject: says("kept-project"),
+            givenLocation: says("given-location"), keepLocation: says("kept-location"),
+            defaultLocation: el.getAttribute("data-default-location") || "",
+            busy: false
+        };
+        state.lastTags = state.tags ? listOf(state.tags.value) : [];
+        form._mpPresets = state;
+        return state;
+    }
+
+    function givePresets(state) {
+        var next = presetsOf(state.recipient.value);
+        var brought = [];
+        state.busy = true;
+
+        if (state.tags) {
+            var tags = listOf(state.tags.value).filter(function (id) { return state.givenTags.indexOf(id) < 0 || next.tags.indexOf(id) >= 0; });
+            state.givenTags = state.givenTags.filter(function (id) { return next.tags.indexOf(id) >= 0; });
+            next.tags.forEach(function (id) {
+                var name = optionText(state.tags, id);
+                if (name === null || tags.indexOf(id) >= 0 || state.refusedTags.indexOf(id) >= 0) { return; }
+                tags.push(id);
+                state.givenTags.push(id);
+                brought.push(name);
+            });
+            setField(state.tags, tags.join(","));
+            state.lastTags = tags;
+        }
+
+        if (state.project && !state.keepProject) {
+            if (state.givenProject && state.project.value !== next.project) { setField(state.project, ""); state.givenProject = false; }
+            var project = next.project && !state.project.value ? optionText(state.project, next.project) : null;
+            if (project !== null) { setField(state.project, next.project); state.givenProject = true; brought.push(project); }
+        }
+
+        if (state.location && !state.keepLocation) {
+            var place = optionText(state.location, next.location);
+            if (place !== null) {
+                if (state.location.value !== next.location) { brought.push(place); }
+                setField(state.location, next.location);
+                state.givenLocation = true;
+            } else if (state.givenLocation) {
+                setField(state.location, state.defaultLocation);
+                state.givenLocation = false;
+            }
+        }
+
+        state.busy = false;
+        var words = doc.querySelector("[data-recipient-presets]");
+        state.el.textContent = brought.length
+            ? (words.getAttribute("data-t-given") || "{0}: {1}").replace("{0}", function () { return next.name; }).replace("{1}", function () { return brought.join(", "); })
+            : "";
+    }
+
+    // what the person changes in the other fields is theirs: a tag they take off does not come back, a project or a location they choose stays
+    function keepChoice(state, field) {
+        if (field === state.tags) {
+            var tags = listOf(field.value);
+            state.lastTags.forEach(function (id) {
+                if (tags.indexOf(id) >= 0) { return; }
+                state.givenTags = state.givenTags.filter(function (given) { return given !== id; });
+                state.refusedTags.push(id);
+            });
+            state.refusedTags = state.refusedTags.filter(function (id) { return tags.indexOf(id) < 0; });
+            state.lastTags = tags;
+        } else if (field === state.project) {
+            state.keepProject = true;
+        } else if (field === state.location) {
+            state.keepLocation = true;
+        }
+    }
+
+    function wirePresets() {
+        doc.addEventListener("change", function (event) {
+            var form = event.target && event.target.form;
+            var state = form ? presetState(form) : null;
+            if (!state || state.busy) { return; }
+            if (event.target === state.recipient) { givePresets(state); } else { keepChoice(state, event.target); }
+        });
+    }
+
+    // The fields of a document as they are when the form comes into the page.
+    function readForms(scope) {
+        scope.querySelectorAll("form").forEach(function (form) { syncReasons(form); presetState(form); });
+    }
+
+    // ---- What the other scripts of the app (viewer, drop, scanner, inbox ...) need from the page: an icon of the inlined sprite, a text of the page, and the
+    // work on the fields of a document that came into the page later.
     function icon(name) {
         var prefix = doc.getElementById("mat-il-" + name) ? "mat-il-" : "mat-i-";
         return '<svg class="mat-icon" aria-hidden="true" focusable="false"><use href="#' + prefix + name + '"></use></svg>';
     }
 
-    window.MatPaper = { icon: icon, text: text };
+    window.MatPaper = {
+        icon: icon,
+        text: text,
+        set: setField,
+        refresh: function (scope) {
+            window.MatUi.refresh(scope);
+            suggestCorrespondents(scope);
+            readForms(scope);
+        }
+    };
 
     // ---- A page that waits for something elsewhere (the code of MatCloud waiting for its confirmation) looks again after a few seconds, unless a field has the focus.
     function wireReloadAfter() {
@@ -352,7 +522,10 @@
         wireDownloadLinks();
         wireArchiveNumbers();
         wireAppearancePreview();
-        wireSuggestions();
+        suggestCorrespondents(doc);
+        readForms(doc);
+        wireReasons();
+        wirePresets();
         wireReloadAfter();
         registerServiceWorker();
     }

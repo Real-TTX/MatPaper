@@ -571,14 +571,8 @@ public sealed partial class DocumentApiService
                     throw new ApiException(409, "review", "The document is still being processed – confirm it again in a moment.");
                 }
 
-                var notes = RecognitionNotes.Of(document);
-                foreach (var field in notes.All.Keys.Where(f => namesRecipient || f != RecognitionField.Recipient).ToList())
-                {
-                    notes.Decided(field, changed: false, confirm: true);
-                }
-
-                notes.SaveTo(document);
-                var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct);
+                // a client that does not name the recipient may not know that there is one: nobody has looked at that value
+                var result = await _actions.ConfirmAsync(document, storageLocationId, refile, ct, unseenField: namesRecipient ? null : RecognitionField.Recipient);
                 if (!result.Success)
                 {
                     throw new ApiException(409, "review", result.Error ?? "The document could not be filed.");

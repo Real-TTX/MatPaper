@@ -1,4 +1,6 @@
 @page "/Documents/Edit"
+@using MatPaper.Services
+@using MatPaper.Services.Recognition
 @model MatPaper.Pages.Documents.EditModel
 @{
     ViewData["Breadcrumb"] = L["Documents / Edit"].Value;
@@ -17,6 +19,12 @@
     if (Model.IsCommon) { shareParts.Add(L["Common area"].Value); }
     if (Model.UserShares.Count > 0) { shareParts.Add(L["{0} person(s)", Model.UserShares.Count].Value); }
     if (Model.ShareLinks.Count > 0) { shareParts.Add(L["{0} link(s)", Model.ShareLinks.Count].Value); }
+    // Why a field has its value, beside its label; the values are the saved ones, matpaper.js hides a reason while the field holds another one.
+    var saved = Model.Saved;
+    async Task<Microsoft.AspNetCore.Html.IHtmlContent> Why(string field, string input, string label, object? value, bool compact = true)
+        => await Html.PartialAsync("_FieldReason", Model.Reasons.Of(field, input, label, value, compact));
+    var tagsWhy = Model.Reasons.OfTags("SelectedTagIds", L["Tags"].Value, saved.DocumentTags.Select(t => t.TagId), id => Model.TagOptions.FirstOrDefault(t => t.Id == id)?.Name);
+
     var shareState = shareParts.Count == 0 ? L["Not shared"].Value : string.Join(" · ", shareParts);
 }
 
@@ -79,11 +87,20 @@
                 </button>
                 <iframe class="mp-docedit__frame" src="/Documents/@Model.Token/view" title='@L["Document preview"]'></iframe>
 
-                <form method="post" class="mat-row">
-                    <input type="hidden" asp-for="Id" />
-                    <label class="mat-check"><input type="checkbox" name="overwrite" value="true" /><span class="mat-check__text">@L["overwrite existing"]</span></label>
-                    <mp-button variant="secondary" size="sm" icon="refresh" handler="Reanalyze" data-tip='@L["Auto-assign type, correspondent and date"]'>@L["Re-analyze"]</mp-button>
-                </form>
+                @if (Model.CanEdit && Model.OcrState is MatPaper.Data.OcrState.Done or MatPaper.Data.OcrState.Failed)
+                {
+                    <form method="post" class="mat-row">
+                        <input type="hidden" asp-for="Id" />
+                        <input type="hidden" asp-for="ReturnUrl" />
+                        @if (Model.OcrState == MatPaper.Data.OcrState.Done)
+                        {
+                            <mp-button variant="secondary" size="sm" icon="sparkles" handler="Reanalyze" data-tip='@L["Fills what is empty or only suggested"]'>@L["Re-analyze"]</mp-button>
+                            <mp-button variant="secondary" size="sm" icon="sparkles" handler="Reanalyze" name="overwrite" value="true"
+                                       confirm='@L["Recognize all fields again? Values that were entered by hand are replaced as well."]' confirm-ok='@L["Overwrite"]'>@L["Re-analyze and overwrite"]</mp-button>
+                        }
+                        <mp-button variant="secondary" size="sm" icon="refresh" handler="ReadAgain">@L["Read text again"]</mp-button>
+                    </form>
+                }
             </div>
         </div>
 
@@ -96,8 +113,26 @@
                 <div class="mat-card">
                     <div class="mat-card__body">
                         <div class="mat-form__grid">
-                            <mp-field asp-for="Input.Title" label='@L["Title"]' placeholder='@L["Document title"]' full="true" />
-                            <mp-field asp-for="Input.DocumentDate" kind="date" label='@L["Document date"]' />
+                            <mp-field asp-for="Input.Title" label='@L["Title"]' placeholder='@L["Document title"]' full="true"
+                                      reason='await Why(RecognitionField.Title, "Input.Title", L["Title"].Value, saved.Title)' />
+
+                            @if (Model.HasRecipients)
+                            {
+                                <mp-picker asp-for="Input.RecipientId" label='@L["Recipient"]' asp-items="Model.RecipientOptions" create="false" placeholder='@L["— None —"]'
+                                           reason='await Why(RecognitionField.Recipient, "Input.RecipientId", L["Recipient"].Value, saved.RecipientId, compact: false)' />
+                            }
+
+                            <mp-picker asp-for="Input.CorrespondentId" label='@L["Correspondent"]'
+                                       asp-items="Model.CorrespondentOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]'
+                                       suggest-doc="@(Model.Id != 0 ? Model.Id : (long?)null)"
+                                       reason='await Why(RecognitionField.Correspondent, "Input.CorrespondentId", L["Correspondent"].Value, saved.CorrespondentId, compact: false)' />
+
+                            <mp-picker asp-for="Input.DocumentTypeId" label='@L["Document type"]'
+                                       asp-items="Model.DocumentTypeOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]'
+                                       reason='await Why(RecognitionField.Type, "Input.DocumentTypeId", L["Document type"].Value, saved.DocumentTypeId)' />
+
+                            <mp-field asp-for="Input.DocumentDate" kind="date" label='@L["Document date"]'
+                                      reason='await Why(RecognitionField.Date, "Input.DocumentDate", L["Document date"].Value, saved.DocumentDate)' />
 
                             @if (Model.AsnEnabled)
                             {
@@ -132,22 +167,25 @@
                                 }
                             }
 
-                            <mp-picker asp-for="Input.DocumentTypeId" label='@L["Document type"]'
-                                       asp-items="Model.DocumentTypeOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]' />
-
-                            <mp-picker asp-for="Input.CorrespondentId" label='@L["Correspondent"]'
-                                       asp-items="Model.CorrespondentOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]'
-                                       suggest-doc="@(Model.Id != 0 ? Model.Id : (long?)null)" />
-
                             <mp-picker asp-for="Input.ProjectId" label='@L["Project"]' colours="Model.ProjectColours"
-                                       asp-items="Model.ProjectOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]' />
+                                       asp-items="Model.ProjectOptions.Where(o => o.Value != string.Empty)" placeholder='@L["— None —"]'
+                                       reason='await Why(RecognitionField.Project, "Input.ProjectId", L["Project"].Value, saved.ProjectId)' />
 
                             <mp-field asp-for="Input.StorageLocationId" kind="select" label='@(Model.IsStaged ? L["File to"].Value : L["Storage location"].Value)'
-                                      asp-items="Model.StorageLocationOptions" />
+                                      asp-items="Model.StorageLocationOptions"
+                                      reason='await Why(RecognitionField.Location, "Input.StorageLocationId", L["Storage location"].Value, saved.StorageLocationId)' />
 
                             <mp-picker asp-for="SelectedTagIds" label='@L["Tags"]' asp-items="Model.TagItems" multiple="true" placeholder='@L["Add tags…"]'
-                                       colours="Model.TagColours" class="mat-field--full" />
+                                       colours="Model.TagColours" class="mat-field--full"
+                                       reason='await Html.PartialAsync("_FieldReason", tagsWhy)' />
                         </div>
+
+                        @if (Model.HasRecipients)
+                        {
+                            <input type="hidden" name="Input.HasRecipient" value="true" />
+                            <partial name="_RecipientPresets" model="Model.Recipients" />
+                            <partial name="_PresetState" model="Model.Presets" />
+                        }
                     </div>
                 </div>
 
@@ -157,18 +195,21 @@
                     <details class="mat-accordion__item" open="@(!string.IsNullOrEmpty(Model.Input.GrossAmount) || !string.IsNullOrEmpty(Model.Input.InvoiceNumber) || !ViewData.ModelState.IsValid ? "open" : null)">
                         <summary>
                             <span>@L["Amount"]</span>
-                            <span class="mat-pill mat-pill--plain mat-mono">@(string.IsNullOrEmpty(Model.Input.GrossAmount) ? L["none"].Value : Model.Input.GrossAmount + " " + (Model.Input.Currency ?? "EUR"))</span>
+                            <span class="mat-pill mat-pill--plain mat-mono">@(string.IsNullOrEmpty(Model.Input.GrossAmount) ? L["None"].Value : Model.Input.GrossAmount + " " + (Model.Input.Currency ?? "EUR"))</span>
                             <mp-icon name="chevron-down" class="mat-accordion__chev" />
                         </summary>
                         <div class="mat-accordion__body mat-stack">
                             <p class="mat-hint">@L["For invoices, quotes and receipts: the amounts show in the lists, are summed up and exported. Two of gross, net and VAT are enough, the third is worked out."]</p>
                             <div class="mat-form__grid">
-                                <mp-field asp-for="Input.GrossAmount" label='@L["Gross"]' inputmode="decimal" autocomplete="off" />
+                                <mp-field asp-for="Input.GrossAmount" label='@L["Gross"]' inputmode="decimal" autocomplete="off"
+                                          reason='await Why(RecognitionField.Amount, "Input.GrossAmount", L["Gross"].Value, Money.ToInput(saved.GrossAmount))' />
                                 <mp-field asp-for="Input.Currency" label='@L["Currency"]' placeholder="EUR" maxlength="3" autocomplete="off" />
                                 <mp-field asp-for="Input.NetAmount" label='@L["Net"]' inputmode="decimal" autocomplete="off" />
                                 <mp-field asp-for="Input.TaxAmount" label='@L["VAT"]' inputmode="decimal" autocomplete="off" />
-                                <mp-field asp-for="Input.InvoiceNumber" label='@L["Invoice no."]' autocomplete="off" />
-                                <mp-field asp-for="Input.DueDate" kind="date" label='@L["Due date"]' />
+                                <mp-field asp-for="Input.InvoiceNumber" label='@L["Invoice no."]' autocomplete="off"
+                                          reason='await Why(RecognitionField.Number, "Input.InvoiceNumber", L["Invoice no."].Value, saved.InvoiceNumber)' />
+                                <mp-field asp-for="Input.DueDate" kind="date" label='@L["Due date"]'
+                                          reason='await Why(RecognitionField.DueDate, "Input.DueDate", L["Due date"].Value, saved.DueDate)' />
                             </div>
                         </div>
                     </details>

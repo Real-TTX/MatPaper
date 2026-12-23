@@ -65,6 +65,7 @@ builder.Services.AddScoped<InboxService>();
 builder.Services.AddScoped<DocumentIngestService>();
 builder.Services.AddScoped<DocumentFilingService>();
 builder.Services.AddScoped<DocumentActions>();
+builder.Services.AddScoped<DocumentEdits>();
 builder.Services.AddScoped<NameService>();
 builder.Services.AddScoped<RecipientService>();
 builder.Services.AddScoped<DocumentSidecarService>();
@@ -78,6 +79,7 @@ builder.Services.AddScoped<DocumentAnalysisService>();
 builder.Services.AddScoped<MatPaper.Services.Recognition.RecipientPresets>();
 builder.Services.AddScoped<MatPaper.Services.Recognition.RecognitionJobs>();
 builder.Services.AddScoped<MatPaper.Services.Recognition.DocumentRecognitionService>();
+builder.Services.AddScoped<MatPaper.Services.Recognition.FieldReasons>();
 builder.Services.AddScoped<DocumentExporter>();
 builder.Services.AddHostedService<DocumentProcessingService>();
 

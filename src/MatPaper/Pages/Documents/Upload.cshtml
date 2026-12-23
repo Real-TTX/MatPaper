@@ -83,6 +83,10 @@
                     <span class="mat-error" aria-live="polite"></span>
                 </div>
 
+                @if (Model.RecipientOptions.Count > 0)
+                {
+                    <mp-picker asp-for="RecipientId" label='@L["Recipient"]' asp-items="Model.RecipientOptions" create="false" placeholder='@L["— Auto-detect —"]' />
+                }
                 <mp-picker asp-for="CorrespondentId" label='@L["Correspondent"]' asp-items="Model.CorrespondentOptions" placeholder='@L["— Auto-detect —"]' />
                 <mp-picker asp-for="DocumentTypeId" label='@L["Document type"]' asp-items="Model.DocumentTypeOptions" placeholder='@L["— Auto-detect —"]' />
                 <mp-picker asp-for="ProjectId" label='@L["Project"]' asp-items="Model.ProjectOptions" placeholder='@L["— None —"]' />

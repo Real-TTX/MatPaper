@@ -107,7 +107,8 @@ public sealed class Browser(PaperFactory site)
 
     public static string PathOf(Uri location) => location.IsAbsoluteUri ? location.PathAndQuery : location.OriginalString;
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
+    /// <summary>A request of the page script (a header, another content than a plain form) with the cookies of this browser.</summary>
+    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
     {
         if (_cookies.Count > 0)
         {

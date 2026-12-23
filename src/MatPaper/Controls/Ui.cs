@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Html;
 
@@ -69,6 +70,19 @@ public static partial class Ui
             .Select(p => char.ToUpperInvariant(p[0]));
         var text = string.Concat(letters);
         return text.Length == 0 ? "?" : text;
+    }
+
+    /// <summary>The markup of a rendered part (a partial handed to a tag helper) as text; nothing for none.</summary>
+    public static string Html(IHtmlContent? content)
+    {
+        if (content is null)
+        {
+            return string.Empty;
+        }
+
+        using var writer = new StringWriter();
+        content.WriteTo(writer, HtmlEncoder.Default);
+        return writer.ToString();
     }
 
     /// <summary>Text with the characters of HTML escaped, for the few places that build markup in C#.</summary>

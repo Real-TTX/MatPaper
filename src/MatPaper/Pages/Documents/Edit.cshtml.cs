@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using MatPaper.Data;
 using MatPaper.Services;
 using MatPaper.Services.Barcodes;
+using MatPaper.Services.Recognition;
 using Microsoft.Extensions.Localization;
 
 namespace MatPaper.Pages.Documents;
@@ -17,6 +18,8 @@ public class EditModel : PageModel
     private readonly ShareLinkService _shareLinks;
     private readonly DocumentActions _actions;
     private readonly DocumentFilingService _filing;
+    private readonly DocumentEdits _edits;
+    private readonly FieldReasons _reasons;
     private readonly ArchiveNumberService _numbers;
     private readonly MatPaper.Configuration.AppConfig _config;
     private readonly IStringLocalizer<SharedResource> _l;
@@ -28,6 +31,8 @@ public class EditModel : PageModel
         ShareLinkService shareLinks,
         DocumentActions actions,
         DocumentFilingService filing,
+        DocumentEdits edits,
+        FieldReasons reasons,
         ArchiveNumberService numbers,
         MatPaper.Configuration.AppConfig config,
         IStringLocalizer<SharedResource> l)
@@ -38,6 +43,8 @@ public class EditModel : PageModel
         _shareLinks = shareLinks;
         _actions = actions;
         _filing = filing;
+        _edits = edits;
+        _reasons = reasons;
         _numbers = numbers;
         _config = config;
         _l = l;
@@ -98,6 +105,11 @@ public class EditModel : PageModel
     public string? StorageLocationName { get; private set; }
 
     // Option lists.
+    /// <summary>Who a document can be for, with their presets; without any the page says nothing about recipients.</summary>
+    public List<RecipientChoice> Recipients { get; private set; } = new();
+    public bool HasRecipients => Recipients.Count > 0;
+    public IEnumerable<SelectListItem> RecipientOptions => Recipients.Select(r => new SelectListItem(r.Name, r.Id.ToString()));
+
     public List<SelectListItem> DocumentTypeOptions { get; private set; } = new();
     public List<SelectListItem> CorrespondentOptions { get; private set; } = new();
     public List<SelectListItem> ProjectOptions { get; private set; } = new();
@@ -108,6 +120,15 @@ public class EditModel : PageModel
     /// <summary>The colour of every tag and every project by id: the picker shows it as a dot before the name.</summary>
     public Dictionary<string, string?> TagColours => TagOptions.ToDictionary(t => t.Id.ToString(), t => t.Color);
     public Dictionary<string, string?> ProjectColours { get; private set; } = new();
+
+    /// <summary>The document as it is saved: the reasons are about its values, not about what was typed since.</summary>
+    public Document Saved { get; private set; } = new();
+
+    /// <summary>Why its fields have the values the recognition gave them.</summary>
+    public DocumentReasons Reasons { get; private set; } = DocumentReasons.None;
+
+    /// <summary>What the presets of its recipient put into the fields.</summary>
+    public PresetState Presets { get; private set; } = new("Input.RecipientId", "SelectedTagIds", "Input.ProjectId", "Input.StorageLocationId");
 
     /// <summary>The archive number feature is switched on (System, Archive numbers): only then the page has anything of it.</summary>
     public bool AsnEnabled => _config.ArchiveNumbersEnabled;
@@ -140,6 +161,10 @@ public class EditModel : PageModel
 
         /// <summary>The letters of the number range the number counts in.</summary>
         public string? ArchiveNumberPrefix { get; set; }
+
+        /// <summary>The form has a field for the recipient (there are recipients); without it the document keeps the one it has.</summary>
+        public bool HasRecipient { get; set; }
+        public long? RecipientId { get; set; }
         public long? DocumentTypeId { get; set; }
         public long? CorrespondentId { get; set; }
         public long? ProjectId { get; set; }
@@ -165,16 +190,7 @@ public class EditModel : PageModel
             return NotFound();
         }
 
-        var document = await _db.Documents
-            .AsNoTracking()
-            .Include(d => d.DocumentTags)
-            .Include(d => d.Owner)
-            .Include(d => d.StorageLocation)
-            .Include(d => d.Shares).ThenInclude(s => s.User)
-            .AsSplitQuery()
-            .AccessibleTo(_currentUser)
-            .FirstOrDefaultAsync(d => d.Id == Id && d.UpdateState != UpdateState.Deleted);
-
+        var document = await LoadForPageAsync();
         if (document == null)
         {
             return NotFound();
@@ -186,6 +202,7 @@ public class EditModel : PageModel
             DocumentDate = document.DocumentDate,
             ArchiveSerialNumber = document.ArchiveSerialNumber,
             ArchiveNumberPrefix = document.ArchiveNumberPrefix,
+            RecipientId = document.RecipientId,
             DocumentTypeId = document.DocumentTypeId,
             CorrespondentId = document.CorrespondentId,
             ProjectId = document.ProjectId,
@@ -203,21 +220,33 @@ public class EditModel : PageModel
         // Staged documents preselect the default location as their filing target.
         if (document.IsStaged && Input.StorageLocationId is null)
         {
-            Input.StorageLocationId = await _db.StorageLocations
-                .Where(s => s.UpdateState != UpdateState.Deleted)
-                .OrderByDescending(s => s.IsDefault)
-                .ThenBy(s => s.Id)
-                .Select(s => (long?)s.Id)
-                .FirstOrDefaultAsync();
+            Input.StorageLocationId = await _edits.DefaultLocationIdAsync(HttpContext.RequestAborted);
         }
 
         await RenderAsync(document);
         return Page();
     }
 
-    /// <summary>Fills everything the view needs (preview facts, option lists, access/sharing state).</summary>
+    /// <summary>The document with everything the page shows of it, only to be read.</summary>
+    private Task<Document?> LoadForPageAsync()
+        => _db.Documents
+            .AsNoTracking()
+            .Include(d => d.DocumentTags)
+            .Include(d => d.Owner)
+            .Include(d => d.StorageLocation)
+            .Include(d => d.Shares).ThenInclude(s => s.User)
+            .AsSplitQuery()
+            .AccessibleTo(_currentUser)
+            .FirstOrDefaultAsync(d => d.Id == Id && d.UpdateState != UpdateState.Deleted);
+
+    /// <summary>Fills everything the view needs (preview facts, option lists, reasons, access/sharing state) for a document as it is saved.</summary>
     private async Task RenderAsync(Document document)
     {
+        var notes = RecognitionNotes.Of(document);
+        Saved = document;
+        Reasons = await _reasons.OfAsync(notes, HttpContext.RequestAborted);
+        Presets = Presets.With(notes, document.DocumentTags.Select(t => t.TagId).ToList(), document.ProjectId, document.StorageLocationId, document.IsStaged,
+            document.IsStaged ? await _edits.DefaultLocationIdAsync(HttpContext.RequestAborted) : null);
         IsStaged = document.IsStaged;
         Origin = document.Origin;
         FillPreview(document);
@@ -411,32 +440,6 @@ public class EditModel : PageModel
         return RedirectToPage("Edit", new { id = Id });
     }
 
-    public async Task<IActionResult> OnPostConfirmReviewAsync()
-    {
-        var document = await LoadAccessibleAsync(HttpContext.RequestAborted);
-        if (document == null)
-        {
-            return NotFound();
-        }
-
-        if (!await DocumentAccess.CanEditAsync(_db, document, _currentUser.UserId, _currentUser.IsAdmin, HttpContext.RequestAborted))
-        {
-            return Forbid();
-        }
-
-        if (document.OcrState == OcrState.Pending)
-        {
-            this.Notify(_l["The document is still being processed — try confirming again in a moment."].Value, NoticeKind.Warn);
-            return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
-        }
-
-        var mode = document.IsStaged ? FilingMode.FromStaging : FilingMode.KeepInPlace;
-        var result = await _filing.FileAsync(document, null, mode, _currentUser.UserId, HttpContext.RequestAborted);
-        this.Notify(result.Success, result.Success ? _l["Filed and marked as reviewed."].Value : result.Error);
-
-        return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
-    }
-
     /// <summary>Loads the document (tracked) only if the current user may access it.</summary>
     private async Task<Document?> LoadAccessibleAsync(CancellationToken ct)
     {
@@ -564,52 +567,6 @@ public class EditModel : PageModel
             return Page();
         }
 
-        var now = DateTime.UtcNow;
-
-        // Resolve names used to build the human-readable file path. The posted ids come
-        // from plain hidden inputs, so an unknown/deleted id is dropped instead of being
-        // written through (a forged project id would even widen access via the cascade).
-        string? correspondentName = null;
-        if (Input.CorrespondentId is long cid)
-        {
-            correspondentName = await _db.Correspondents
-                .Where(c => c.Id == cid && c.UpdateState != UpdateState.Deleted)
-                .Select(c => c.Name)
-                .FirstOrDefaultAsync();
-
-            if (correspondentName is null)
-            {
-                Input.CorrespondentId = null;
-            }
-        }
-
-        string? documentTypeName = null;
-        if (Input.DocumentTypeId is long dtid)
-        {
-            documentTypeName = await _db.DocumentTypes
-                .Where(t => t.Id == dtid && t.UpdateState != UpdateState.Deleted)
-                .Select(t => t.Name)
-                .FirstOrDefaultAsync();
-
-            if (documentTypeName is null)
-            {
-                Input.DocumentTypeId = null;
-            }
-        }
-
-        if (Input.ProjectId is long pid)
-        {
-            var projectAllowed = await _db.Projects
-                .Where(p => p.UpdateState != UpdateState.Deleted)
-                .AccessibleTo(_currentUser)
-                .AnyAsync(p => p.Id == pid, HttpContext.RequestAborted);
-
-            if (!projectAllowed)
-            {
-                Input.ProjectId = null;
-            }
-        }
-
         // The NEW location must be active; the OLD one is loaded even if it was
         // soft-deleted, because the file physically still lives under its root and
         // must be moved from there.
@@ -627,6 +584,57 @@ public class EditModel : PageModel
             }
         }
 
+        // The values: what the person changed is theirs from now on, the rest stays what it was.
+        var oldLocationId = document.StorageLocationId;
+        var notes = RecognitionNotes.Of(document);
+        await _edits.ApplyAsync(document, new DocumentValues
+        {
+            Title = title,
+            RecipientId = Input.HasRecipient ? Input.RecipientId : default(Posted<long?>),
+            CorrespondentId = Input.CorrespondentId,
+            DocumentTypeId = Input.DocumentTypeId,
+            DocumentDate = Input.DocumentDate,
+            ProjectId = Input.ProjectId,
+            TagIds = SelectedTagIds ?? [],
+            StorageLocationId = Input.StorageLocationId
+        }, notes, HttpContext.RequestAborted);
+
+        if (!document.IsStaged && Input.StorageLocationId != oldLocationId)
+        {
+            document.StorageLocationId = Input.StorageLocationId;
+            notes.Decided(RecognitionField.Location, changed: true, confirm: false);
+        }
+
+        if (amounts is { } typed)
+        {
+            ApplyAmounts(document, typed, notes);
+        }
+
+        if (document.ReviewState == ReviewState.Reviewed)
+        {
+            // Whoever saves a document of the archive has seen it. (One in the inbox is confirmed by taking it over.)
+            DocumentEdits.Confirm(document, notes);
+        }
+
+        notes.SaveTo(document);
+        document.SetArchiveNumber(archiveNumber);
+        document.UpdateState = UpdateState.Updated;
+        document.UpdateDate = DateTime.UtcNow;
+        document.UpdateUserId = _currentUser.UserId;
+
+        // Nothing is saved yet: show the page again with what was typed, beside the document as it still is.
+        async Task<IActionResult> BackToFormAsync()
+        {
+            _db.ChangeTracker.Clear();
+            if (await LoadForPageAsync() is not { } saved)
+            {
+                return NotFound();
+            }
+
+            await RenderAsync(saved);
+            return Page();
+        }
+
         // Move / relocate the physical file of a FILED document to match the new
         // metadata. Staged files stay in the inbox area until confirmed. A missing or
         // locked source file must not surface as a 500 — fail the save cleanly.
@@ -634,7 +642,7 @@ public class EditModel : PageModel
         string? movedFromPath = null;
         if (!document.IsStaged && newLoc != null && !string.IsNullOrEmpty(document.RelativePath))
         {
-            var oldLoc = document.StorageLocationId is long oldId
+            var oldLoc = oldLocationId is long oldId
                 ? await _db.StorageLocations.Include(s => s.Connection).FirstOrDefaultAsync(s => s.Id == oldId)
                 : null;
 
@@ -645,10 +653,14 @@ public class EditModel : PageModel
 
             if (oldLoc != null && (locationChanged || !keepFolders))
             {
-                var effectiveDate = Input.DocumentDate ?? document.FileModifiedUtc ?? document.CreateDate;
+                var ct = HttpContext.RequestAborted;
+                var effectiveDate = document.DocumentDate ?? document.FileModifiedUtc ?? document.CreateDate;
                 var desiredRelativePath = _storage.BuildRelativePath(
-                    newLoc, title, effectiveDate, correspondentName, documentTypeName, document.OriginalFileName, document.Token, archiveNumber,
-                    document.RecipientId is long rid ? await _db.Recipients.Where(r => r.Id == rid).Select(r => r.Name).FirstOrDefaultAsync() : null);
+                    newLoc, title, effectiveDate,
+                    await _db.Correspondents.Where(c => c.Id == document.CorrespondentId).Select(c => c.Name).FirstOrDefaultAsync(ct),
+                    await _db.DocumentTypes.Where(t => t.Id == document.DocumentTypeId).Select(t => t.Name).FirstOrDefaultAsync(ct),
+                    document.OriginalFileName, document.Token, archiveNumber,
+                    await _db.Recipients.Where(r => r.Id == document.RecipientId).Select(r => r.Name).FirstOrDefaultAsync(ct));
 
                 try
                 {
@@ -669,38 +681,10 @@ public class EditModel : PageModel
                 catch (Exception ex)
                 {
                     ModelState.AddModelError(string.Empty, _l["The document file could not be moved: {0} No changes were saved.", ex.Message]);
-                    await RenderAsync(document);
-                    return Page();
+                    return await BackToFormAsync();
                 }
             }
         }
-
-        // Update metadata.
-        document.Title = title;
-        document.DocumentDate = Input.DocumentDate.HasValue
-            ? DateTime.SpecifyKind(Input.DocumentDate.Value, DateTimeKind.Utc)
-            : null;
-        document.DocumentTypeId = Input.DocumentTypeId;
-        document.CorrespondentId = Input.CorrespondentId;
-        document.ProjectId = Input.ProjectId;
-        document.StorageLocationId = Input.StorageLocationId;
-        document.SetArchiveNumber(archiveNumber);
-        if (amounts is { } typed)
-        {
-            document.GrossAmount = typed.Gross;
-            document.NetAmount = typed.Net;
-            document.TaxAmount = typed.Tax;
-            document.Currency = typed.Gross is null ? null : typed.Currency;
-            document.DueDate = Input.DueDate.HasValue ? DateTime.SpecifyKind(Input.DueDate.Value.Date, DateTimeKind.Utc) : null;
-            document.InvoiceNumber = string.IsNullOrWhiteSpace(Input.InvoiceNumber) ? null : Input.InvoiceNumber.Trim();
-        }
-
-        document.UpdateState = UpdateState.Updated;
-        document.UpdateDate = now;
-        document.UpdateUserId = _currentUser.UserId;
-
-        // Sync tags to the selected set.
-        SyncTags(document, now);
 
         // The file already moved when the save fails: put it back so file and database keep agreeing.
         async Task PutFileBackAsync()
@@ -727,8 +711,7 @@ public class EditModel : PageModel
             // somebody took the number between the check above and the save
             await PutFileBackAsync();
             ModelState.AddModelError("Input.ArchiveSerialNumber", _l["This archive number is used by another document."]);
-            await RenderAsync(document);
-            return Page();
+            return await BackToFormAsync();
         }
         catch
         {
@@ -748,19 +731,44 @@ public class EditModel : PageModel
             }
 
             // The physical move, if any, already happened above.
-            var filingMode = document.IsStaged ? FilingMode.FromStaging : FilingMode.KeepInPlace;
-            var result = await _filing.FileAsync(document, Input.StorageLocationId, filingMode, _currentUser.UserId, HttpContext.RequestAborted);
+            var result = await _actions.ConfirmAsync(document, Input.StorageLocationId, refile: false, HttpContext.RequestAborted);
             if (!result.Success)
             {
                 this.Notify(result.Error, NoticeKind.Danger);
                 return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
             }
 
-            this.Notify(_l["\"{0}\" filed.", document.Title].Value);
+            this.Notify(_l["\"{0}\" taken into the archive", document.Title].Value);
             return LocalRedirect(!string.IsNullOrEmpty(ReturnUrl) && Url.IsLocalUrl(ReturnUrl) ? ReturnUrl : "/Inbox");
         }
 
+        this.Notify(_l["Saved."].Value);
         return LocalRedirect(BackUrl);
+    }
+
+    /// <summary>The amounts, the due date and the invoice number as typed; each is the person's when it is another one than before.</summary>
+    private void ApplyAmounts(Document document, (decimal? Gross, decimal? Net, decimal? Tax, string? Currency) typed, RecognitionNotes notes)
+    {
+        var amounts = (typed.Gross, typed.Net, typed.Tax, typed.Currency);
+        if (amounts != (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency))
+        {
+            (document.GrossAmount, document.NetAmount, document.TaxAmount, document.Currency) = amounts;
+            notes.Decided(RecognitionField.Amount, changed: true, confirm: false);
+        }
+
+        DateTime? due = Input.DueDate is DateTime date ? DateTime.SpecifyKind(date.Date, DateTimeKind.Utc) : null;
+        if (due != document.DueDate)
+        {
+            document.DueDate = due;
+            notes.Decided(RecognitionField.DueDate, changed: true, confirm: false);
+        }
+
+        var number = string.IsNullOrWhiteSpace(Input.InvoiceNumber) ? null : Input.InvoiceNumber.Trim();
+        if (number != document.InvoiceNumber)
+        {
+            document.InvoiceNumber = number;
+            notes.Decided(RecognitionField.Number, changed: true, confirm: false);
+        }
     }
 
     /// <summary>
@@ -881,25 +889,13 @@ public class EditModel : PageModel
             : _l["This archive number is used by another document."]);
     }
 
+    /// <summary>Recognises the fields again: the empty ones and those nobody decided, with <paramref name="overwrite"/> all of them.</summary>
     public async Task<IActionResult> OnPostReanalyzeAsync(bool overwrite)
     {
-        if (Id == 0)
+        var document = await LoadEditableAsync();
+        if (document is null)
         {
             return NotFound();
-        }
-
-        var document = await _db.Documents
-            .Include(d => d.StorageLocation)
-            .AccessibleTo(_currentUser)
-            .FirstOrDefaultAsync(d => d.Id == Id && d.UpdateState != UpdateState.Deleted);
-        if (document == null)
-        {
-            return NotFound();
-        }
-
-        if (!await DocumentAccess.CanEditAsync(_db, document, _currentUser.UserId, _currentUser.IsAdmin, HttpContext.RequestAborted))
-        {
-            return Forbid();
         }
 
         var result = await _actions.ReanalyzeAsync(document, overwrite, HttpContext.RequestAborted);
@@ -914,7 +910,24 @@ public class EditModel : PageModel
             this.Notify(_l["Analysis found nothing to change."].Value, NoticeKind.Info);
         }
 
-        return RedirectToPage("Edit", new { id = Id });
+        return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
+    }
+
+    /// <summary>Reads the text of the file again; the fields nobody decided are recognised from it afterwards.</summary>
+    public async Task<IActionResult> OnPostReadAgainAsync()
+    {
+        var document = await LoadEditableAsync();
+        if (document is null)
+        {
+            return NotFound();
+        }
+
+        if (await _actions.ReadAgainAsync(document, HttpContext.RequestAborted))
+        {
+            this.Notify(_l["The text is read again."].Value);
+        }
+
+        return RedirectToPage("Edit", new { id = Id, returnUrl = ReturnUrl });
     }
 
     /// <summary>Starts text recognition for a found document that was never analysed.</summary>
@@ -956,6 +969,7 @@ public class EditModel : PageModel
         }
 
         var document = await _db.Documents
+            .Include(d => d.StorageLocation)
             .AccessibleTo(_currentUser)
             .FirstOrDefaultAsync(d => d.Id == Id && d.UpdateState != UpdateState.Deleted);
 
@@ -1005,32 +1019,6 @@ public class EditModel : PageModel
         return LocalRedirect(BackUrl);
     }
 
-    private void SyncTags(Document document, DateTime now)
-    {
-        var desired = new HashSet<long>(SelectedTagIds ?? Array.Empty<long>());
-        var current = document.DocumentTags.ToList();
-
-        foreach (var link in current.Where(dt => !desired.Contains(dt.TagId)))
-        {
-            document.DocumentTags.Remove(link);
-            _db.DocumentTags.Remove(link);
-        }
-
-        var existingIds = current.Select(dt => dt.TagId).ToHashSet();
-        foreach (var tagId in desired.Where(id => !existingIds.Contains(id)))
-        {
-            document.DocumentTags.Add(new DocumentTag
-            {
-                DocumentId = document.Id,
-                TagId = tagId,
-                CreateDate = now,
-                UpdateDate = now,
-                CreateUserId = _currentUser.UserId,
-                UpdateUserId = _currentUser.UserId
-            });
-        }
-    }
-
     private void FillPreview(Document document)
     {
         Token = document.Token;
@@ -1058,6 +1046,8 @@ public class EditModel : PageModel
             .OrderBy(t => t.Name)
             .Select(t => new { t.Id, t.Name })
             .ToListAsync();
+
+        Recipients = await RecipientChoice.AllAsync(_db, HttpContext.RequestAborted);
 
         var correspondents = await _db.Correspondents
             .AsNoTracking()

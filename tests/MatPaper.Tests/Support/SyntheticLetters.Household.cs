@@ -13,7 +13,7 @@ public static partial class SyntheticLetters
     /// three at the same address, get letters of the senders above, English invoices and till receipts - and write invoices of their own. Unlike the first set every
     /// letter knows its truth: for whom it is, its date among all the others in it, what kind of paper it is, its subject and its total. The letters are put together
     /// from parts (letterhead, address, reference block, subject, body, totals, terms, footer), each with several layouts. It has a random stream of its own, so the
-    /// letters above and the numbers of docs/LEARNING.md stay as they are.
+    /// letters above and the numbers of docs/RECOGNITION.md stay as they are.
     /// </summary>
     public static class Household
     {

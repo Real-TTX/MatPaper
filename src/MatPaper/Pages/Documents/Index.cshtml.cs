@@ -35,6 +35,10 @@ public class IndexModel : PageModel
     [BindProperty(SupportsGet = true)]
     public string? Search { get; set; }
 
+    /// <summary>Who the documents are for; 0 = nobody.</summary>
+    [BindProperty(SupportsGet = true)]
+    public long[] RecipientIds { get; set; } = Array.Empty<long>();
+
     [BindProperty(SupportsGet = true)]
     public long[] CorrespondentIds { get; set; } = Array.Empty<long>();
 
@@ -103,6 +107,11 @@ public class IndexModel : PageModel
     public int TotalCount { get; private set; }
     public int TotalPages { get; private set; }
 
+    public IReadOnlyList<Recipient> Recipients { get; private set; } = Array.Empty<Recipient>();
+
+    /// <summary>Without any recipient the list says nothing about them.</summary>
+    public bool HasRecipients => Recipients.Count > 0;
+
     public IReadOnlyList<Correspondent> Correspondents { get; private set; } = Array.Empty<Correspondent>();
     public IReadOnlyList<DocumentType> DocumentTypes { get; private set; } = Array.Empty<DocumentType>();
     public IReadOnlyList<Tag> Tags { get; private set; } = Array.Empty<Tag>();
@@ -135,6 +144,7 @@ public class IndexModel : PageModel
     private DocumentFilter Filter => new()
     {
         Search = Search,
+        RecipientIds = RecipientIds,
         CorrespondentIds = CorrespondentIds,
         DocumentTypeIds = DocumentTypeIds,
         TagIds = TagIds,
@@ -228,6 +238,7 @@ public class IndexModel : PageModel
         Totals = ShowingDeleted ? DocumentTotals.Empty : await DocumentQuery.TotalsAsync(filtered, HttpContext.RequestAborted);
 
         var query = DocumentQuery.Sort(filtered, filter, _barcodes)
+            .Include(d => d.Recipient)
             .Include(d => d.Correspondent)
             .Include(d => d.DocumentType)
             .Include(d => d.Project)
@@ -330,6 +341,11 @@ public class IndexModel : PageModel
             chips.Add(new FilterChip($"{_l["Review"]}: {reviewLabel}", FilterUrl.Without(req, "Review")));
         }
 
+        foreach (var id in RecipientIds)
+        {
+            var name = id == 0 ? _l["None"].Value : Recipients.FirstOrDefault(r => r.Id == id)?.Name ?? id.ToString();
+            chips.Add(new FilterChip($"{_l["Recipient"]}: {name}", FilterUrl.WithoutValue(req, "RecipientIds", id.ToString())));
+        }
         foreach (var id in CorrespondentIds)
         {
             var name = id == 0 ? _l["None"].Value : Correspondents.FirstOrDefault(c => c.Id == id)?.Name ?? id.ToString();
@@ -370,6 +386,11 @@ public class IndexModel : PageModel
 
     private async Task LoadFilterOptionsAsync()
     {
+        Recipients = await _db.Recipients.AsNoTracking()
+            .Where(r => r.UpdateState != UpdateState.Deleted)
+            .OrderBy(r => r.Name)
+            .ToListAsync();
+
         Correspondents = await _db.Correspondents.AsNoTracking()
             .Where(c => c.UpdateState != UpdateState.Deleted)
             .OrderBy(c => c.Name)

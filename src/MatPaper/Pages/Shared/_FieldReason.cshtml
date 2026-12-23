@@ -1,0 +1,62 @@
+@using MatPaper.Services.Recognition
+@model FieldReasonView
+@*
+    Why a field has its value (FieldReasons): one sentence, a guess worth a second look marked as such in words and not by its colour alone. Compact, it is a
+    mark on the line of the label that opens with a tap, with the keyboard and without a script; the sentence is its accessible name as well.
+    matpaper.js hides a line as soon as the field holds another value and shows it again when the value is back.
+*@
+@functions {
+    private static string MarkOf(FieldReason reason) => reason.Unsure ? "alert" : reason.Given ? "info" : "sparkles";
+}
+@{
+    void Line(ReasonLine line)
+    {
+        <span class="mp-why__line" data-reason-for="@Model.Input" data-reason-value="@line.Value" data-reason-list="@(Model.InList ? "true" : "false")">
+            @if (line.Reason.Unsure)
+            {
+                <strong>@L["Please check"]:</strong>
+            }
+            @if (line.About is not null)
+            {
+                @(line.About + ": ")
+            }
+            @line.Reason.Text
+            @if (line.Reason.ExampleTitle is not null)
+            {
+                <a href="/Documents/Edit?id=@line.Reason.ExampleId" target="_blank" rel="noopener">@line.Reason.ExampleTitle</a>
+            }
+        </span>
+    }
+}
+@if (Model.Lines.Count > 0)
+{
+    var mark = MarkOf(Model.Lines.FirstOrDefault(line => line.Reason.Unsure)?.Reason ?? Model.Lines[0].Reason);
+    if (Model.Compact)
+    {
+        var spoken = string.Join(", ", Model.Lines.Select(line => (line.Reason.Unsure ? L["Please check"].Value + ": " : string.Empty) + (line.About is null ? string.Empty : line.About + ": ") + line.Reason.Plain));
+        <details class="mp-why @(Model.Pill is null ? "mp-why--compact" : "mp-why--pill") @(Model.Unsure ? "is-unsure" : null)" data-reason open="@(Model.Unsure && Model.Pill is null)">
+            <summary aria-label="@Model.Label@(Model.Pill is null ? null : " " + Model.Pill), @spoken">
+                @if (Model.Pill is not null)
+                {
+                    <span class="mat-pill mat-pill--plain mat-mono">@Model.Pill @Ui.Icon(mark)</span>
+                }
+                else
+                {
+                    @Ui.Icon(mark)
+                }
+            </summary>
+            <div class="mp-why__text">
+                @foreach (var line in Model.Lines) { Line(line); }
+            </div>
+        </details>
+    }
+    else
+    {
+        <div class="mp-why @(Model.Unsure ? "is-unsure" : null)" data-reason>
+            @Ui.Icon(mark)
+            <div class="mp-why__text">
+                @foreach (var line in Model.Lines) { Line(line); }
+            </div>
+        </div>
+    }
+}

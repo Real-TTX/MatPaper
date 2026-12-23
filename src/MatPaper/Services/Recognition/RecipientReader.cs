@@ -144,9 +144,11 @@ public static partial class RecipientReader
         // two VAT ids in one letter, the other one in the imprint: that is the sender's, so the own one was named as the customer's
         var strangerSigns = VatId().Matches(letter.Text.Text)
             .Any(m => letter.ZoneAt(m.Index) == LetterZone.Foot && !sides.Any(s => s.HasMark(s.Profile.VatIds, m.Value)));
+        var signs = strangerSigns ? [] : sides.Where(s => SignsAtTheFoot(letter, s, marks)).ToList();
         marks = marks.Select(m => m.Direction != Direction.Unknown ? m : m with
         {
-            Direction = (address.IsStranger && !(strangerSigns && m.Kind == ReasonKind.Vat && m.Zone == LetterZone.Body))
+            Direction = (address.Reading is null && signs.Contains(m.Side) && m.Zone != LetterZone.Body)
+                || (address.IsStranger && !(strangerSigns && m.Kind == ReasonKind.Vat && m.Zone == LetterZone.Body))
                 || (address.Reading is { } to && to.RecipientId != m.Side.Id && m.Zone is LetterZone.Head or LetterZone.Foot)
                     ? Direction.From : Direction.To,
         }).ToList();
@@ -174,6 +176,14 @@ public static partial class RecipientReader
             })
             : null;
     }
+
+    /// <summary>
+    /// The imprint is the recipient's own: its VAT id or tax number stands in the foot together with its name or its account. Who the letter is to need not be known for that (the
+    /// address field may be lost in a scan).
+    /// </summary>
+    private static bool SignsAtTheFoot(LetterLayout letter, OwnSide side, List<Mark> marks)
+        => marks.Any(m => m.Side == side && m.IsIdentity && m.Zone == LetterZone.Foot && m.Direction != Direction.To)
+            && (marks.Any(m => m.Side == side && m.Kind == ReasonKind.Iban && m.Zone == LetterZone.Foot && m.Direction != Direction.To) || side.Find(letter.Text).Any(hit => letter.ZoneOf(hit) == LetterZone.Foot && hit.Fit != NameFit.Part));
 
     private static RecipientReading? To(List<Mark> marks, AddressResult address)
     {
@@ -289,6 +299,13 @@ public static partial class RecipientReader
 
         // "Firma A GmbH / Herrn Max Mustermann" is a letter to the company
         var companies = found.Where(f => f.Side.Profile.Kind == RecipientKind.Company).ToList();
+        var home = place.Text;
+        if (companies.Count == 0 && field.FirstLine > 0 && CompanyAbove(letter, sides, field.FirstLine) is { } above)
+        {
+            companies = [above];
+            place = letter.Text;
+        }
+
         var isPerson = companies.Count == 0;
         var one = isPerson ? found : companies;
         if (one.Count != 1)
@@ -297,7 +314,7 @@ public static partial class RecipientReader
         }
 
         var (side, hit) = one[0];
-        var isAtHome = side.LivesAt(place.Text);
+        var isAtHome = side.LivesAt(home);
         if (isPerson && !isAtHome)
         {
             if (HasStrangeCompany(place, hit))
@@ -305,7 +322,7 @@ public static partial class RecipientReader
                 return new AddressResult(IsStranger: field.Trust != AddressTrust.Top); // to an employer that is no recipient
             }
 
-            if (sides.Any(s => s != side && s.LivesAt(place.Text)))
+            if (sides.Any(s => s != side && s.LivesAt(home)))
             {
                 return new AddressResult(IsAmbiguous: true); // the person at the address of the company
             }
@@ -319,6 +336,11 @@ public static partial class RecipientReader
             Unsure = isUnsure,
         }));
     }
+
+    /// <summary>An own company right above the field, behind the return address of the sender: the first line of the field.</summary>
+    private static (OwnSide Side, NameHit Hit)? CompanyAbove(LetterLayout letter, List<OwnSide> sides, int firstLine)
+        => NamedIn(sides.Where(s => s.Profile.Kind == RecipientKind.Company).ToList(), letter.Text, (_, hit) => hit.Fit != NameFit.Part
+            && firstLine - letter.Text.Words[hit.First].Line is 0 or 1 && letter.IsBehindReturnAddress(hit)) is [var one] ? one : null;
 
     /// <summary>The own name in the letterhead or the imprint, and somebody else in the address field: a letter the recipient wrote.</summary>
     private static RecipientReading? AsSender(LetterLayout letter, List<OwnSide> sides, AddressResult address)
@@ -363,8 +385,20 @@ public static partial class RecipientReader
             return null;
         }
 
-        var hit = found[0].Hit;
-        return new RecipientReading(found[0].Side.Id, IsSender: false, new RecognitionNote
+        var (side, hit) = found[0];
+        if (side.Profile.Kind == RecipientKind.Person)
+        {
+            // the person at the address of the company: it may be for either
+            var lines = letter.Text.Text.Split('\n');
+            var line = letter.Text.Words[hit.First].Line;
+            var below = string.Join('\n', lines[line..Math.Min(lines.Length, line + 4)]);
+            if (!side.LivesAt(below) && sides.Any(s => s != side && s.LivesAt(below)))
+            {
+                return null;
+            }
+        }
+
+        return new RecipientReading(side.Id, IsSender: false, new RecognitionNote
         {
             Source = RecognitionSource.Text,
             Kind = ReasonKind.Name,

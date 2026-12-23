@@ -1,6 +1,6 @@
 # Recognition, measured
 
-How well the rules read the date, the type, the amounts, the invoice number and the title of a letter, how that was measured, and
+How well the rules tell for whom a letter is and read its date, type, amounts, invoice number and title, how that was measured, and
 how to measure it again (`Services/Recognition/*Reader.cs`, `Services/InvoiceAmountReader.cs`,
 `tests/MatPaper.Tests/RecognitionBenchmarkTests.cs`).
 
@@ -94,6 +94,40 @@ has one, its number.
 
 A wrong invoice number is mostly the right one with a digit the scan misread; nothing in the letter could tell.
 
+## The recipient
+
+Another 6,000 letters, of seeds nobody had looked at (301 to 305), to a household of one family and two companies. "Wrong" includes the
+right recipient on the wrong side: an invoice the company wrote itself, taken for one it got.
+
+| | Hit | Wrong | Silent | Guess | Merit |
+|---|---|---|---|---|---|
+| born digital | 99.9 % | 0.1 % | 0.0 % | 0.0 % | 0.80 | 2181 |
+| good scan | 98.5 % | 0.5 % | 1.1 % | 1.0 % | 0.75 | 1908 |
+| poor scan | 81.7 % | 4.9 % | 13.4 % | 2.5 % | 0.50 | 1911 |
+| AddressLost (Text) | 90.2 % | 0.0 % | 9.8 % | - | 0.90 | 276 |
+| BodyMention (Text) | 96.5 % | 0.9 % | 2.6 % | - | 0.94 | 230 |
+| CareOf (Text) | 89.0 % | 5.7 % | 5.3 % | - | 0.72 | 228 |
+| CompanyPlain (Text) | 91.6 % | 1.4 % | 7.0 % | - | 0.87 | 725 |
+| CompanyPlusPerson (Text) | 94.4 % | 3.4 % | 2.3 % | - | 0.84 | 567 |
+| InvoiceVsDelivery (Text) | 92.1 % | 5.7 % | 2.3 % | - | 0.75 | 265 |
+| LetterheadLost (Text) | 87.3 % | 0.5 % | 12.3 % | - | 0.86 | 204 |
+| Lookalike (Text) | 93.6 % | 0.0 % | 6.4 % | - | 0.94 | 202 |
+| Outgoing (Text) | 96.0 % | 3.6 % | 0.4 % | - | 0.85 | 446 |
+| PersonAtOtherCompany (LearnedOnly) | 0.0 % | 0.0 % | - | 7.4 % | -0.22 | 203 |
+| PersonSameStreet (Text) | 95.1 % | 0.4 % | 4.5 % | - | 0.94 | 972 |
+| SalutationOnly (None) | 0.0 % | 0.0 % | - | 0.0 % | 0.00 | 231 |
+| Stranger (None) | 0.0 % | 0.0 % | - | 0.0 % | 0.00 | 192 |
+
+The cases below the three qualities are over all qualities; what a digital letter gets wrong is one in a thousand. `PersonAtOtherCompany` is
+somebody of the family at the address of the company: only earlier letters can tell which of the two is meant, so the rules should say
+nothing. In every other letter the address field was handed over by its place on the page, as the text recognition does it. Without:
+
+| | Hit | Wrong | Silent | Guess | Merit |
+|---|---|---|---|---|---|
+| born digital | 99.8 % | 0.1 % | 0.1 % | 0.0 % | 0.80 | 2181 |
+| good scan | 98.4 % | 0.5 % | 1.1 % | 1.2 % | 0.75 | 1908 |
+| poor scan | 67.8 % | 9.3 % | 22.9 % | 2.9 % | 0.29 | 1911 |
+
 ## The letters set by hand
 
 Hit / wrong / guess. The scans are the same letters, each read ten times with other mistakes.
@@ -154,5 +188,5 @@ writes the tables to that file and up to sixty mistakes per field, with what was
 seeds for the next table.
 
 `The_readers_keep_their_measured_quality` runs with every test run on 1,350 letters of other seeds. Its limits are what was measured
-less some room; whoever makes a reader better may raise them, nobody lowers them without a reason in the commit. The tests of the
-recipient run as soon as the recipient reader answers for a plain letter to a company.
+less some room; whoever makes a reader better may raise them, nobody lowers them without a reason in the commit. The same goes for the
+limits of `The_recipient_is_found_when_the_letter_names_one`.

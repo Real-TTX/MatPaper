@@ -435,7 +435,7 @@ public sealed class AiServiceTests(MatAiFactory site) : IClassFixture<MatAiFacto
         try
         {
             var deadline = DateTime.UtcNow.AddSeconds(60);
-            while (DateTime.UtcNow < deadline && (site.Ai.Questions.Count == 0 || site.Get<DocumentAiQueue>().IsWaiting(id)))
+            while (DateTime.UtcNow < deadline && RecognitionNotes.Of(await LoadAsync(id))["correspondent"] is not { Source: RecognitionSource.Ai })
             {
                 await Task.Delay(100);
             }
@@ -448,7 +448,7 @@ public sealed class AiServiceTests(MatAiFactory site) : IClassFixture<MatAiFacto
 
         var document = await LoadAsync(id);
         Assert.Equal(OcrState.Done, document.OcrState);
-        Assert.Contains("Gesamtbetrag", Assert.Single(site.Ai.Questions).Question, StringComparison.Ordinal);
+        Assert.Contains(site.Ai.Questions, q => q.Question.Contains("Gesamtbetrag", StringComparison.Ordinal)); // (the documents of the other tests that wait may be asked about as well)
         Assert.Equal("Nordlicht Handels GmbH", RecognitionNotes.Of(document)["correspondent"]?.Value);
         Assert.False(site.Get<DocumentAiQueue>().IsWaiting(id));
     }

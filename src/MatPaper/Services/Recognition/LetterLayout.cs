@@ -54,7 +54,7 @@ internal sealed partial class LetterLayout
     {
         Text = new WordText(text);
         var lines = text.Split('\n');
-        Address = string.IsNullOrWhiteSpace(addressBlock) ? Find(lines, isOwn) : Given(addressBlock, lines);
+        Address = string.IsNullOrWhiteSpace(addressBlock) ? Find(lines, isOwn) : Given(addressBlock, lines, isOwn);
         _zones = ZonesOf(lines, Address);
         _bank = BankLines(lines);
     }
@@ -123,6 +123,20 @@ internal sealed partial class LetterLayout
     /// <summary>The zone of a place in the text.</summary>
     public LetterZone ZoneAt(int index) => _zones[Text.Text.AsSpan(0, index).Count('\n')];
 
+    /// <summary>
+    /// The name stands behind an address in its line: a scan ran the return address and the first line of the address field together ("Verlag Nord · Hafenstraße 5
+    /// · 20457 Hamburg Firma A GmbH").
+    /// </summary>
+    public bool IsBehindReturnAddress(NameHit hit) => ReturnAddress().IsMatch(LineBefore(hit));
+
+    /// <summary>What stands before a name in its line.</summary>
+    private string LineBefore(NameHit hit)
+    {
+        var start = Text.Words[hit.First].Start;
+        var lineStart = start == 0 ? 0 : Text.Text.LastIndexOf('\n', start - 1) + 1;
+        return Text.Text[lineStart..start];
+    }
+
     /// <summary>The words are the bank of an account, not who wrote the letter ("Bankverbindung: Sparkasse Köln").</summary>
     public bool IsBank(NameHit hit)
     {
@@ -131,9 +145,7 @@ internal sealed partial class LetterLayout
             return false;
         }
 
-        var start = Text.Words[hit.First].Start;
-        var lineStart = start == 0 ? 0 : Text.Text.LastIndexOf('\n', start - 1) + 1;
-        return BankName().IsMatch(Text.Slice(hit.First, hit.Last)) || Bank().IsMatch(Text.Text[lineStart..start]);
+        return BankName().IsMatch(Text.Slice(hit.First, hit.Last)) || Bank().IsMatch(LineBefore(hit));
     }
 
     /// <summary>What stands before a place in its line, or the line above when it is the first thing in it: the label of a value.</summary>
@@ -152,8 +164,11 @@ internal sealed partial class LetterLayout
 
     // ----- the address field ------------------------------------------------------------------------------
 
-    /// <summary>The field the text recognition found by its place on the page, with the lines of the text it takes.</summary>
-    private static AddressField? Given(string block, string[] lines)
+    /// <summary>
+    /// The field the text recognition found by its place on the page, with the lines of the text it takes. Where the goods go stands in the same place at some
+    /// shops: a heading that says so sends the search on to whom the invoice is for.
+    /// </summary>
+    private static AddressField? Given(string block, string[] lines, Func<WordText, bool> isOwn)
     {
         var wanted = block.Split('\n').Select(Plain).Where(l => l.Length > 0).ToList();
         var first = -1;
@@ -167,6 +182,11 @@ internal sealed partial class LetterLayout
                 last = i + lines.Skip(i).Take(wanted.Count + 4).TakeWhile(l => Plain(l) != wanted[^1]).Count();
                 break;
             }
+        }
+
+        if (first > 0 && CellsOf(lines[first - 1]).Any(c => DeliveryHeading().IsMatch(c.Text)) && Find(lines, isOwn) is { Trust: AddressTrust.Proven } billed)
+        {
+            return billed;
         }
 
         return Field(block.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList(), first, last, AddressTrust.Proven);
@@ -221,7 +241,22 @@ internal sealed partial class LetterLayout
     }
 
     private static List<Cell> CellsOf(string line)
-        => Column().Matches(line).Select(m => new Cell(m.Value.Trim(), m.Index)).Where(c => c.Text.Length > 0).ToList();
+        => Column().Matches(line).SelectMany(Parts).Where(c => c.Text.Length > 0).ToList();
+
+    /// <summary>
+    /// A scan or a PDF often brings the block with the sender's details close to the address field: "Firma A GmbH Kundennummer: 4711" are two cells.
+    /// </summary>
+    private static IEnumerable<Cell> Parts(Match column)
+    {
+        var beside = Beside().Match(column.Value);
+        if (!beside.Success)
+        {
+            return [new Cell(column.Value.Trim(), column.Index)];
+        }
+
+        var at = beside.Groups["label"].Index;
+        return [new Cell(column.Value[..at].Trim(), column.Index), new Cell(column.Value[at..].Trim(), column.Index + at)];
+    }
 
     private static (List<string> Lines, int First, int Score)? BlockAbove(List<Cell>[] cells, int townLine, Cell town)
     {
@@ -250,8 +285,9 @@ internal sealed partial class LetterLayout
             first = i;
         }
 
+        // the telephone of the sender stands below the sender's own address; numbers and dates stand below either
         var below = townLine + 1 < cells.Length ? cells[townLine + 1].Select(c => c.Text).FirstOrDefault() : null;
-        return block.Count < 2 || (below is not null && Label().IsMatch(below)) ? null : (block, first, score);
+        return block.Count < 2 || (score <= 0 && below is not null && Contact().IsMatch(below)) ? null : (block, first, score);
     }
 
     private static AddressField? Field(List<string> block, int first, int last, AddressTrust trust)
@@ -321,7 +357,11 @@ internal sealed partial class LetterLayout
     [GeneratedRegex(@"\S+(?:[ ]{1,3}\S+)*")]
     private static partial Regex Column();
 
-    [GeneratedRegex(@"^(?:(?:[A-Z]{1,3}\s?[-–]\s?|(?:D|A|CH|DE|AT)\s)?)[\dOoIl]{4,5}\s+\p{L}[\p{L} .'’()/\-]{1,40}$", RegexOptions.CultureInvariant)]
+    /// <summary>"Kundennummer: 4711", "Datum der Rechnung: 28. Februar 2026" behind something else in one line.</summary>
+    [GeneratedRegex(@"\S\s+(?<label>(?:(?:Ihre?|Unsere?|Your|Our)\s+)?(?:[\p{L}.\-]*(?:nummer|datum|zeichen|zeitraum|date|number)|[\p{L}.]+-?Nr\b)\.?(?:\s(?:der|des)\s\p{L}+)?\s?:?\s+\S*\d.*|(?:\p{L}[\p{L}.\-]{4,}|geb\.)\s?:\s+\S.*)$", Loose)]
+    private static partial Regex Beside();
+
+    [GeneratedRegex(@"^(?:(?:[A-Z]{1,3}\s?[-–]\s?|(?:D|A|CH|DE|AT)\s)?)(?=\S*\d)[\dOoIlSB]{4,5}\s+\p{L}[\p{L} .'’()/\-]{1,40}$", RegexOptions.CultureInvariant)]
     private static partial Regex Town();
 
     [GeneratedRegex(@"(?:\d|Postfach|[·•|*–—,]).*\b\d{4,5}\s+\p{L}{2,}", Loose)]
@@ -341,6 +381,9 @@ internal sealed partial class LetterLayout
 
     [GeneratedRegex(@"@|\bwww\.|^(?:Tel(?:efon|efax)?|Fon|Phone|(?:Tele)?fax|Mobil|E-?Mail|Internet|Web|https?|USt|UID|VAT|St(?:euer)?\.?-?\s?(?:Nr|nummer|ID)|IBAN|BIC|Bank|HRB|Amtsgericht|(?:Ihr |Unser )?(?:Ansprechpartner|Zeichen|Nachricht)|(?:Kunden|Rechnungs|Vertrags|Auftrags|Bestell|Beleg)-?\s?(?:nr|nummer|datum|konto)|Datum|Date|Seite|Page|Sehr geehrte)", Loose)]
     private static partial Regex Label();
+
+    [GeneratedRegex(@"@|\bwww\.|^(?:Tel(?:efon|efax)?|Fon|Phone|(?:Tele)?fax|Mobil|E-?Mail|Internet|Web|https?|USt|UID|VAT|St(?:euer)?\.?-?\s?(?:Nr|nummer|ID)|IBAN|BIC|Bank|HRB|Amtsgericht)", Loose)]
+    private static partial Regex Contact();
 
     [GeneratedRegex(@"^(?:(?:Herrn?|Frau|Familie|Eheleute|An (?:die|den|das))(?:\s+|$)|Firma$)", Loose)]
     private static partial Regex AddressForm();

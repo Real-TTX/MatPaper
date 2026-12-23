@@ -53,13 +53,15 @@ itself stays empty:
    address says nothing;
 3. marks in the text: VAT id, tax number, customer number, IBAN, mail address;
 4. the address field: the company before the person ("Firma A GmbH, Herrn Max Mustermann" is the company's), the part before "c/o"
-   before the part behind it;
+   before the part behind it, the billing address before the delivery address. A person of the family at the address of the company may
+   be meant either way: that stays open;
 5. the name anywhere else in the text;
 6. what was learned.
 
 An own mark can also stand there because the recipient **wrote** the letter. "Ihre USt-IdNr." is the customer's, "Unsere" and the
 imprint are the sender's; an own IBAN next to "Lastschrift" is debited, next to "Bitte überweisen Sie" it is to be paid to; and
-somebody else in the address field with the own name in the letterhead settles it.
+somebody else in the address field with the own name in the letterhead settles it. When a scan lost the address field, the own VAT id
+in the imprint next to the own name or account says the same.
 
 ## From whom
 
@@ -92,6 +94,8 @@ are grouped, with O for 0, l for 1, S for 5 and B for 8.
 
 The **address field** comes from its place on the first page (`Document.AddressBlock`), else it is looked for in the text: lines above a
 postcode and town, with the return address or "Rechnungsadresse" above them.
+
+How well that works is in [RECOGNITION-measured.md](RECOGNITION-measured.md).
 
 ## When it happens
 

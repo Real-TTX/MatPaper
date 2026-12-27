@@ -9,6 +9,9 @@
     <!-- PDFium/SkiaSharp rendering runs only on the container (Linux) and Windows dev,
          both supported by PDFtoImage; the platform-compat analyzer noise is not useful here. -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <!-- SMBLibrary blocks a thread of the pool for every read and needs a second one for the answer: with as few threads as there are
+         processors, a handful of files read from a NAS at once waited for each other until the read timed out in the middle of a PDF. -->
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
   </PropertyGroup>
 
   <ItemGroup>

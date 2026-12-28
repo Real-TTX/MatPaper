@@ -206,7 +206,7 @@ public class BackupSettings
 
 /// <summary>
 /// Settings for a document export rule: which documents (all filters combine), where they are copied
-/// to and under which path. Serialized to <see cref="ExportTask.SettingsJson"/>.
+/// to and under which path, or - for a forwarding rule - the mail or the webhook they go to. Serialized to <see cref="ExportTask.SettingsJson"/>.
 /// </summary>
 public class DocumentExportSettings
 {
@@ -226,6 +226,26 @@ public class DocumentExportSettings
 
     /// <summary>Path of a copy inside the target, with the same placeholders as a storage location.</summary>
     public string PathTemplate { get; set; } = "{Year}/{Title}{Ext}";
+
+    // ---- forwarding rules (DocumentForwardService)
+
+    public const string DefaultMailSubject = "{Title}";
+
+    /// <summary>A forwarding rule only takes documents filed since then: when it was made, switched on again or its filters changed.</summary>
+    public DateTime? ActiveFrom { get; set; }
+
+    /// <summary>One or more addresses, separated by commas.</summary>
+    public string? MailTo { get; set; }
+    public string? MailSubject { get; set; }
+    public string? MailText { get; set; }
+
+    public string? WebhookUrl { get; set; }
+
+    /// <summary>Sent as <c>Authorization: Bearer</c>, encrypted here (<see cref="SecretProtector"/>).</summary>
+    public string? ProtectedWebhookToken { get; set; }
+
+    /// <summary>The file goes along (multipart/form-data); otherwise only the facts as JSON.</summary>
+    public bool WebhookWithFile { get; set; } = true;
 }
 
 /// <summary>

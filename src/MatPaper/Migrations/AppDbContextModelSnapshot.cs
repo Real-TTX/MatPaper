@@ -362,6 +362,9 @@ namespace MatPaper.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTime?>("FiledAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<decimal?>("GrossAmount")
                         .HasColumnType("numeric");
 
@@ -508,6 +511,63 @@ namespace MatPaper.Migrations
                     b.HasIndex("OwnerId", "ReviewState", "UpdateState");
 
                     b.ToTable("Document", (string)null);
+                });
+
+            modelBuilder.Entity("MatPaper.Data.DocumentForward", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreateDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("CreateUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("DeliveryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("DocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<long>("ExportTaskId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("State")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Target")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdateDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("UpdateUserId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DocumentId");
+
+                    b.HasIndex("ExportTaskId", "DocumentId")
+                        .IsUnique();
+
+                    b.ToTable("DocumentForward", (string)null);
                 });
 
             modelBuilder.Entity("MatPaper.Data.DocumentShare", b =>
@@ -1490,6 +1550,25 @@ namespace MatPaper.Migrations
                     b.Navigation("Recipient");
 
                     b.Navigation("StorageLocation");
+                });
+
+            modelBuilder.Entity("MatPaper.Data.DocumentForward", b =>
+                {
+                    b.HasOne("MatPaper.Data.Document", "Document")
+                        .WithMany()
+                        .HasForeignKey("DocumentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MatPaper.Data.ExportTask", "ExportTask")
+                        .WithMany()
+                        .HasForeignKey("ExportTaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Document");
+
+                    b.Navigation("ExportTask");
                 });
 
             modelBuilder.Entity("MatPaper.Data.DocumentShare", b =>

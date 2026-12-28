@@ -271,6 +271,31 @@ public sealed class TaskApiTests(PaperFactory site) : IClassFixture<PaperFactory
     }
 
     [DbFact]
+    public async Task A_forwarding_rule_is_made_read_and_changed_and_keeps_its_token_to_itself()
+    {
+        var s = await SeedAsync();
+        var client = Client(s.AdminWrite);
+        var wrong = Errors(await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/exports", new { name = "Hook", type = "webhook", webhook = new { url = "hook.test" } }), HttpStatusCode.BadRequest));
+        Assert.Contains("webhook.url", wrong.Keys);
+        Assert.Contains("mail.to", Errors(await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/exports", new { name = "Mail", type = "mail" }), HttpStatusCode.BadRequest)).Keys);
+
+        var made = await JsonAsync(await client.PostAsJsonAsync("/api/v1/tasks/exports",
+            new { name = "Hook", type = "webhook", cron = "0 3 * * *", webhook = new { url = "https://hook.test/in", token = "ganz-geheim" }, export = new { documentTypeId = 1 } }), HttpStatusCode.Created);
+        Assert.DoesNotContain("ganz-geheim", made.GetRawText());
+        Assert.Equal(("webhook", JsonValueKind.Null), (made.GetProperty("type").GetString(), made.GetProperty("cron").ValueKind));
+        Assert.True(made.GetProperty("webhook").GetProperty("hasToken").GetBoolean());
+        var url = $"/api/v1/tasks/exports/{made.GetProperty("id").GetInt64()}";
+
+        var kept = await JsonAsync(await Patch(client, url, new { name = "Hook 2", webhook = new { withFile = false } }));
+        Assert.True(kept.GetProperty("webhook").GetProperty("hasToken").GetBoolean());
+        Assert.False(kept.GetProperty("webhook").GetProperty("withFile").GetBoolean());
+        Assert.Equal(1, kept.GetProperty("export").GetProperty("documentType").GetProperty("id").GetInt64());
+        var cleared = await JsonAsync(await Patch(client, url, new { webhook = new { token = (string?)null } }));
+        Assert.False(cleared.GetProperty("webhook").GetProperty("hasToken").GetBoolean());
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync(url)).StatusCode);
+    }
+
+    [DbFact]
     public async Task Groups_exports_and_connections_are_checked_as_their_pages_check_them()
     {
         var s = await SeedAsync();

@@ -31,22 +31,47 @@ public class ExportTaskForm
     public string? SourceFolder { get; set; }
     public long? TargetLocationId { get; set; }
     public string PathTemplate { get; set; } = DefaultPathTemplate;
+
+    // forwarding by mail
+    public string? MailTo { get; set; }
+    public string? MailSubject { get; set; } = DocumentExportSettings.DefaultMailSubject;
+    public string? MailText { get; set; }
+
+    // forwarding to a webhook
+    public string? WebhookUrl { get; set; }
+
+    /// <summary>A new token; empty keeps the stored one, which is never shown (<see cref="HasWebhookToken"/>).</summary>
+    public string? WebhookToken { get; set; }
+    public bool ClearWebhookToken { get; set; }
+    public bool HasWebhookToken { get; set; }
+    public bool WebhookWithFile { get; set; } = true;
+
+    /// <summary>Forwards new documents by itself; such a rule has no schedule.</summary>
+    public bool IsForward => Type is ExportTaskType.Mail or ExportTaskType.Webhook;
 }
 
 /// <summary>Everything the export task editor does, for the page and for the API alike: the checks and messages of the form, saving, delete, run now.</summary>
 public sealed class ExportTaskService
 {
+    /// <summary>The option of a run somebody asked for: a forwarding rule also tries again what waits or has failed.</summary>
+    public const string RetryAll = "retry-all";
+
     private readonly AppDbContext _db;
     private readonly TaskTriggerQueue _queue;
     private readonly CurrentUser _currentUser;
     private readonly IStringLocalizer<SharedResource> _l;
+    private readonly SecretProtector _secrets;
+    private readonly DocumentForwardService _forwards;
 
-    public ExportTaskService(AppDbContext db, TaskTriggerQueue queue, CurrentUser currentUser, IStringLocalizer<SharedResource> l)
+    public ExportTaskService(AppDbContext db, TaskTriggerQueue queue, CurrentUser currentUser, IStringLocalizer<SharedResource> l,
+        SecretProtector secrets, DocumentForwardService forwards)
     {
         _db = db;
         _queue = queue;
         _currentUser = currentUser;
         _l = l;
+        _secrets = secrets;
+        _forwards = forwards;
     }
 
     public Task<ExportTask?> FindAsync(long id, CancellationToken ct = default)
@@ -76,6 +101,12 @@ public sealed class ExportTaskService
         input.SourceFolder = export.SourceFolder;
         input.TargetLocationId = export.TargetLocationId;
         input.PathTemplate = string.IsNullOrWhiteSpace(export.PathTemplate) ? ExportTaskForm.DefaultPathTemplate : export.PathTemplate;
+        input.MailTo = export.MailTo;
+        input.MailSubject = string.IsNullOrWhiteSpace(export.MailSubject) ? DocumentExportSettings.DefaultMailSubject : export.MailSubject;
+        input.MailText = export.MailText;
+        input.WebhookUrl = export.WebhookUrl;
+        input.HasWebhookToken = !string.IsNullOrEmpty(export.ProtectedWebhookToken);
+        input.WebhookWithFile = export.WebhookWithFile;
         return export.TagIds.ToArray();
     }
 
@@ -101,6 +132,29 @@ public sealed class ExportTaskService
                 Add(nameof(ExportTaskForm.TargetLocationId), _l["Choose a different target: the copies would land in the location the documents come from."]);
             }
         }
+        else if (input.Type == ExportTaskType.Mail)
+        {
+            var to = PaperMailAddresses.Split(input.MailTo);
+            if (to.Count == 0)
+            {
+                Add(nameof(ExportTaskForm.MailTo), _l["Enter at least one address."]);
+            }
+            else if (to.FirstOrDefault(a => !PaperMailAddresses.IsValid(a)) is { } wrong)
+            {
+                Add(nameof(ExportTaskForm.MailTo), _l["{0} is not a mail address.", wrong]);
+            }
+        }
+        else if (input.Type == ExportTaskType.Webhook)
+        {
+            if (!Uri.TryCreate(input.WebhookUrl?.Trim(), UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0)
+            {
+                Add(nameof(ExportTaskForm.WebhookUrl), _l["Enter an address that starts with https:// or http://."]);
+            }
+            if (input.WebhookToken?.Trim().Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c > 126) == true)
+            {
+                Add(nameof(ExportTaskForm.WebhookToken), _l["The token must not contain spaces or special characters."]);
+            }
+        }
         else
         {
             if (!input.ToMatCloud && string.IsNullOrWhiteSpace(input.TargetPath))
@@ -113,7 +167,7 @@ public sealed class ExportTaskService
             }
         }
 
-        if (!CronSchedule.IsValid(input.CronExpression))
+        if (!input.IsForward && !CronSchedule.IsValid(input.CronExpression))
         {
             Add(nameof(ExportTaskForm.CronExpression), _l["The schedule is not a valid cron expression."]);
         }
@@ -131,9 +185,10 @@ public sealed class ExportTaskService
         }
 
         var name = input.Name.Trim();
-        var cron = string.IsNullOrWhiteSpace(input.CronExpression) ? null : input.CronExpression.Trim();
-        var settingsJson = input.Type == ExportTaskType.Export
-            ? TaskSettingsJson.Write(new DocumentExportSettings
+        var cron = input.IsForward || string.IsNullOrWhiteSpace(input.CronExpression) ? null : input.CronExpression.Trim();
+        var export = input.Type == ExportTaskType.Backup
+            ? null
+            : new DocumentExportSettings
             {
                 TagIds = tagIds.Distinct().ToList(),
                 RecipientId = input.RecipientId,
@@ -144,16 +199,13 @@ public sealed class ExportTaskService
                 SourceLocationId = input.SourceLocationId,
                 SourceFolder = string.IsNullOrWhiteSpace(input.SourceFolder) ? null : input.SourceFolder.Trim(),
                 TargetLocationId = input.TargetLocationId,
-                PathTemplate = string.IsNullOrWhiteSpace(input.PathTemplate) ? ExportTaskForm.DefaultPathTemplate : input.PathTemplate.Trim()
-            })
-            : TaskSettingsJson.Write(new BackupSettings
-            {
-                ToMatCloud = input.ToMatCloud,
-                TargetPath = input.TargetPath?.Trim() ?? string.Empty,
-                IncludeConfig = input.IncludeConfig,
-                IncludeDocuments = input.IncludeDocuments,
-                Retention = input.Retention
-            });
+                PathTemplate = string.IsNullOrWhiteSpace(input.PathTemplate) ? ExportTaskForm.DefaultPathTemplate : input.PathTemplate.Trim(),
+                MailTo = input.Type == ExportTaskType.Mail ? string.Join(", ", PaperMailAddresses.Split(input.MailTo)) : null,
+                MailSubject = input.Type == ExportTaskType.Mail ? Trimmed(input.MailSubject) : null,
+                MailText = input.Type == ExportTaskType.Mail ? Trimmed(input.MailText) : null,
+                WebhookUrl = input.Type == ExportTaskType.Webhook ? Trimmed(input.WebhookUrl) : null,
+                WebhookWithFile = input.WebhookWithFile,
+            };
 
         var now = DateTime.UtcNow;
         ExportTask entity;
@@ -179,16 +231,68 @@ public sealed class ExportTaskService
             _db.ExportTasks.Add(entity);
         }
 
+        if (export is not null && input.IsForward)
+        {
+            var before = id == 0 ? null : TaskSettingsJson.Read<DocumentExportSettings>(entity.SettingsJson);
+
+            // What was filed while the rule was off or asked for something else is not new to it: only "Send existing documents" takes that up.
+            export.ActiveFrom = before?.ActiveFrom is { } since && entity.IsEnabled && entity.Type == input.Type && FiltersOf(before) == FiltersOf(export) ? since : now;
+            if (input.Type == ExportTaskType.Webhook)
+            {
+                export.ProtectedWebhookToken = Trimmed(input.WebhookToken) is { } token ? _secrets.Protect(token)
+                    : input.ClearWebhookToken ? null
+                    : before?.ProtectedWebhookToken;
+            }
+        }
+
         entity.Name = name;
         entity.Type = input.Type;
         entity.IsEnabled = input.IsEnabled;
         entity.CronExpression = cron;
-        entity.SettingsJson = settingsJson;
+        entity.SettingsJson = export is not null
+            ? TaskSettingsJson.Write(export)
+            : TaskSettingsJson.Write(new BackupSettings
+            {
+                ToMatCloud = input.ToMatCloud,
+                TargetPath = input.TargetPath?.Trim() ?? string.Empty,
+                IncludeConfig = input.IncludeConfig,
+                IncludeDocuments = input.IncludeDocuments,
+                Retention = input.Retention
+            });
         entity.UpdateDate = now;
         entity.UpdateUserId = _currentUser.UserId;
 
         await _db.SaveChangesAsync(ct);
         return new TaskSaveResult<ExportTask>(entity, new Dictionary<string, string>());
+    }
+
+    public static bool HasToken(ExportTask task) => !string.IsNullOrEmpty(TaskSettingsJson.Read<DocumentExportSettings>(task.SettingsJson).ProtectedWebhookToken);
+
+    /// <summary>The text (a resource key) for the type of a task.</summary>
+    public static string TypeLabel(ExportTaskType type) => type switch
+    {
+        ExportTaskType.Backup => "Full backup",
+        ExportTaskType.Mail => "Forward by mail",
+        ExportTaskType.Webhook => "Forward to a webhook",
+        _ => "Export documents",
+    };
+
+    private static string? Trimmed(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    private static string FiltersOf(DocumentExportSettings s)
+        => string.Join('|', string.Join(',', s.TagIds.Order()), s.RecipientId, s.CorrespondentId, s.DocumentTypeId, s.ProjectId, s.OwnerUserId, s.SourceLocationId, s.SourceFolder);
+
+    /// <summary>Lets a forwarding rule also send the documents that are in the archive already. Null when there is no such rule, else how many.</summary>
+    public async Task<int?> SendExistingAsync(long id, CancellationToken ct = default)
+    {
+        if (await FindAsync(id, ct) is not { Type: ExportTaskType.Mail or ExportTaskType.Webhook } rule)
+        {
+            return null;
+        }
+
+        var count = await _forwards.QueueExistingAsync(rule, _currentUser.UserId, ct);
+        _queue.Enqueue(TaskRunKind.Export, id, _currentUser.UserId);
+        return count;
     }
 
     /// <summary>Deletes an export task. False when there is no such task.</summary>
@@ -215,6 +319,6 @@ public sealed class ExportTaskService
             return TaskActionOutcome.NotFound;
         }
 
-        return _queue.Enqueue(TaskRunKind.Export, id, _currentUser.UserId) ? TaskActionOutcome.Done : TaskActionOutcome.Busy;
+        return _queue.Enqueue(TaskRunKind.Export, id, _currentUser.UserId, RetryAll) ? TaskActionOutcome.Done : TaskActionOutcome.Busy;
     }
 }

@@ -15,16 +15,23 @@
             <dl class="mat-kv">
                 <dt>@L["Type"]</dt>
                 <dd>
-                    <span class="mat-pill mat-pill--plain">@(t.Type == ExportTaskType.Backup ? L["Full backup"].Value : L["Export documents"].Value)</span>
+                    <span class="mat-pill mat-pill--plain">@L[ExportTaskService.TypeLabel(t.Type)]</span>
                     @if (t.IsEnabled) { <span class="mat-pill mat-pill--ok">@L["Enabled"]</span> }
                     else { <span class="mat-pill mat-pill--warn">@L["Disabled"]</span> }
                 </dd>
                 <dt>@L["Schedule"]</dt>
                 <dd>
+                    @if (Model.IsForward)
+                    {
+                        <span>@L["As soon as a document is filed"]</span>
+                    }
+                    else
+                    {
                     <span class="@(sched.IsValid ? "" : "mat-pill mat-pill--warn")">@sched.Text</span>
                     @if (sched.NextUtc is DateTime nextUtc && t.IsEnabled)
                     {
                         <small class="mat-muted"> · @L["next:"] @Fmt.DateTime(nextUtc)</small>
+                    }
                     }
                 </dd>
             </dl>
@@ -59,6 +66,75 @@
             </div>
         </div>
     </div>
+
+    @if (Model.IsForward)
+    {
+        <div class="mat-card">
+            <div class="mat-card__head">
+                <mp-icon name="mail" />
+                <h2 class="mat-card__title">@L["Forwarded documents"]</h2>
+                <span class="mp-spacer"></span>
+                @if (Model.ExistingCount > 0)
+                {
+                    <form method="post" action="/System/ExportTasks/Edit?id=@t.Id&handler=Existing">
+                        @Html.AntiForgeryToken()
+                        <mp-button variant="secondary" size="sm" icon="mail" confirm='@L["Send {0} document(s) that are in the archive already?", Model.ExistingCount]' confirm-ok='@L["Send"]'>@L["Send existing documents"]</mp-button>
+                    </form>
+                }
+            </div>
+            @if (Model.Forwards.Count == 0)
+            {
+                <div class="mat-card__body"><p class="mat-muted">@L["Nothing forwarded yet."]</p></div>
+            }
+            else
+            {
+                <mp-table item-count="Model.Forwards.Count" table-class="mat-table--compact" caption='@L["Forwarded documents"]'>
+                    <thead>
+                        <tr>
+                            <th scope="col">@L["Document"]</th>
+                            <th scope="col">@L["State"]</th>
+                            <th scope="col">@L["Date"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var f in Model.Forwards)
+                        {
+                            <tr>
+                                <td>
+                                    <a href="/Documents/Edit?id=@f.DocumentId">@f.Title</a>
+                                    @if (f.State != DocumentForwardState.Sent && !string.IsNullOrEmpty(f.Error))
+                                    {
+                                        <small class="mat-muted mp-block">@f.Error</small>
+                                    }
+                                </td>
+                                <td>
+                                    @switch (f.State)
+                                    {
+                                        case DocumentForwardState.Sent:
+                                            <span class="mat-pill mat-pill--ok">@L["Sent"]</span>
+                                            break;
+                                        case DocumentForwardState.Failed:
+                                            <span class="mat-pill mat-pill--error">@L["Failed"]</span>
+                                            break;
+                                        default:
+                                            <span class="mat-pill mat-pill--plain">@L["Waiting"]</span>
+                                            break;
+                                    }
+                                </td>
+                                <td>
+                                    @if (f.State == DocumentForwardState.Waiting)
+                                    {
+                                        <small class="mat-muted">@L["next:"] </small>
+                                    }
+                                    @Fmt.DateTime(f.Date)
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </mp-table>
+            }
+        </div>
+    }
 
     @if (Model.LastRun is { } last && (!string.IsNullOrWhiteSpace(last.Log) || Model.Runs.IsRunning))
     {

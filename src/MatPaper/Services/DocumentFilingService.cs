@@ -265,6 +265,11 @@ public sealed class DocumentFilingService(
     private static void MarkReviewed(Document document, long? actingUserId)
     {
         var now = DateTime.UtcNow;
+        if (document.ReviewState != ReviewState.Reviewed)
+        {
+            document.FiledAt ??= now;
+        }
+
         document.ReviewState = ReviewState.Reviewed;
         document.UpdateState = UpdateState.Updated;
         document.UpdateDate = now;

@@ -13,12 +13,14 @@ public class EditModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly ExportTaskService _tasks;
+    private readonly PaperMailService _mail;
     private readonly IStringLocalizer<SharedResource> _l;
 
-    public EditModel(AppDbContext db, ExportTaskService tasks, IStringLocalizer<SharedResource> l)
+    public EditModel(AppDbContext db, ExportTaskService tasks, PaperMailService mail, IStringLocalizer<SharedResource> l)
     {
         _db = db;
         _tasks = tasks;
+        _mail = mail;
         _l = l;
     }
 
@@ -29,6 +31,8 @@ public class EditModel : PageModel
     public InputModel Input { get; set; } = new();
 
     public bool IsEdit => Id != 0;
+
+    public PaperMailWay MailWay => _mail.Way;
 
     /// <summary>The "Runs" block: run now and latest runs. Null for a new task.</summary>
     public TaskRunsPanel? Runs { get; private set; }
@@ -45,9 +49,13 @@ public class EditModel : PageModel
 
     public List<SelectListItem> TypeOptions => new()
     {
-        new SelectListItem(_l["Export documents"].Value, ((int)ExportTaskType.Export).ToString()),
-        new SelectListItem(_l["Full backup"].Value, ((int)ExportTaskType.Backup).ToString())
+        TypeOption(ExportTaskType.Export),
+        TypeOption(ExportTaskType.Mail),
+        TypeOption(ExportTaskType.Webhook),
+        TypeOption(ExportTaskType.Backup)
     };
+
+    private SelectListItem TypeOption(ExportTaskType type) => new(_l[ExportTaskService.TypeLabel(type)].Value, ((int)type).ToString());
 
     public List<SelectListItem> LocationOptions { get; private set; } = new();
     public List<SelectListItem> UserOptions { get; private set; } = new();
@@ -116,6 +124,7 @@ public class EditModel : PageModel
                 ModelState.AddModelError("Input." + field, message);
             }
 
+            Input.HasWebhookToken = IsEdit && await _tasks.FindAsync(Id) is { } stored && ExportTaskService.HasToken(stored);
             await LoadOptionsAsync();
             await LoadRunsAsync();
             return Page();
@@ -138,6 +147,18 @@ public class EditModel : PageModel
         }
 
         this.Notify(_l["Export task \"{0}\" queued to run now.", entity.Name].Value);
+        return RedirectToPage("Details", new { id = Id });
+    }
+
+    /// <summary>A forwarding rule also sends what is in the archive already.</summary>
+    public async Task<IActionResult> OnPostExistingAsync()
+    {
+        if (await _tasks.SendExistingAsync(Id) is not int count)
+        {
+            return NotFound();
+        }
+
+        this.Notify(_l["{0} document(s) are being sent.", count].Value);
         return RedirectToPage("Details", new { id = Id });
     }
 

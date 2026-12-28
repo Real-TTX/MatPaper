@@ -372,7 +372,7 @@ public record ExportTaskItem
     public long Id { get; init; }
     public string Name { get; init; } = string.Empty;
 
-    /// <summary>backup or export.</summary>
+    /// <summary>backup, export (copies into a storage location), mail or webhook (both forward every newly filed document).</summary>
     public string Type { get; init; } = "export";
     public bool Enabled { get; init; }
     public string? Cron { get; init; }
@@ -381,12 +381,22 @@ public record ExportTaskItem
     public DateTime? NextRun { get; init; }
 }
 
-/// <summary>An export task with its settings: <c>backup</c> or <c>export</c>, the other is null.</summary>
+/// <summary>
+/// An export task with its settings: <c>backup</c>, or <c>export</c> (which documents, and where copies go) with <c>mail</c> or <c>webhook</c> for a
+/// forwarding rule; the others are null.
+/// </summary>
 public sealed record ExportTaskAnswer : ExportTaskItem
 {
     public BackupAnswer? Backup { get; init; }
     public DocumentExportAnswer? Export { get; init; }
+    public ForwardMailAnswer? Mail { get; init; }
+    public ForwardWebhookAnswer? Webhook { get; init; }
 }
+
+public sealed record ForwardMailAnswer(string To, string Subject, string? Text);
+
+/// <summary>The token is never shown.</summary>
+public sealed record ForwardWebhookAnswer(string Url, bool HasToken, bool WithFile);
 
 public sealed record BackupAnswer(string TargetPath, bool IncludeConfig, bool IncludeDocuments, int Retention);
 
@@ -409,13 +419,20 @@ public sealed record ExportTaskInput
 {
     public string? Name { get; init; }
 
-    /// <summary>backup or export.</summary>
+    /// <summary>backup, export, mail or webhook.</summary>
     public string? Type { get; init; }
     public bool? Enabled { get; init; }
     public string? Cron { get; init; }
     public BackupInput? Backup { get; init; }
     public DocumentExportInput? Export { get; init; }
+    public ForwardMailInput? Mail { get; init; }
+    public ForwardWebhookInput? Webhook { get; init; }
 }
+
+public sealed record ForwardMailInput(string? To, string? Subject, string? Text);
+
+/// <summary>An empty token keeps the stored one, null takes it away.</summary>
+public sealed record ForwardWebhookInput(string? Url, string? Token, bool? WithFile);
 
 public sealed record BackupInput(string? TargetPath, bool? IncludeConfig, bool? IncludeDocuments, int? Retention);
 

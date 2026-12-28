@@ -110,6 +110,12 @@ builder.Services.AddScoped<ConnectionService>();
 builder.Services.AddScoped<ImportRunner>();
 builder.Services.AddScoped<ImportBrowser>();
 builder.Services.AddScoped<ExportRunner>();
+builder.Services.AddScoped<DocumentForwardService>();
+
+// The webhooks of forwarding rules: no redirect (the token would go along) and no request in the log (an address can carry a secret).
+builder.Services.AddHttpClient(DocumentForwardService.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(2))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(10) })
+    .RemoveAllLoggers();
 builder.Services.AddHostedService<TaskSchedulerService>();
 
 // The Mat platform contract (MatDesign docs/PLATFORM.md, contract 2): /api, /api/health, /api/state, /api/configure, /api/connections with MAT_API_KEY or a

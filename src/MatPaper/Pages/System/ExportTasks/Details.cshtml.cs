@@ -12,10 +12,12 @@ public class DetailsModel : PageModel
 {
     private readonly AppDbContext _db;
     private readonly IStringLocalizer<SharedResource> _l;
+    private readonly DocumentForwardService _forwards;
 
-    public DetailsModel(AppDbContext db, IStringLocalizer<SharedResource> l)
+    public DetailsModel(AppDbContext db, DocumentForwardService forwards, IStringLocalizer<SharedResource> l)
     {
         _db = db;
+        _forwards = forwards;
         _l = l;
     }
 
@@ -32,6 +34,16 @@ public class DetailsModel : PageModel
     /// <summary>Where the copies go and under which path.</summary>
     public List<(string Label, string Value)> Destination { get; } = new();
 
+    public bool IsForward => Task.Type is ExportTaskType.Mail or ExportTaskType.Webhook;
+
+    public sealed record ForwardRow(long DocumentId, string Title, DocumentForwardState State, DateTime Date, string? Error);
+
+    /// <summary>The documents a forwarding rule took up, the latest first.</summary>
+    public IReadOnlyList<ForwardRow> Forwards { get; private set; } = [];
+
+    /// <summary>Documents of the archive the rule would take but never took up.</summary>
+    public int ExistingCount { get; private set; }
+
     public async Task<IActionResult> OnGetAsync()
     {
         var task = await _db.ExportTasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == Id && t.UpdateState != UpdateState.Deleted);
@@ -44,7 +56,18 @@ public class DetailsModel : PageModel
         ViewData["Breadcrumb"] = _l["System / Export tasks / View"].Value;
         ViewData["Title"] = task.Name;
 
-        if (task.Type == ExportTaskType.Export)
+        if (IsForward)
+        {
+            ExistingCount = await _forwards.CountExistingAsync(task, HttpContext.RequestAborted);
+            Forwards = await _db.DocumentForwards.AsNoTracking()
+                .Where(f => f.ExportTaskId == Id && f.Document!.UpdateState != UpdateState.Deleted)
+                .OrderByDescending(f => f.UpdateDate).ThenByDescending(f => f.Id)
+                .Take(20)
+                .Select(f => new ForwardRow(f.DocumentId, f.Document!.Title, f.State, f.SentAt ?? (f.State == DocumentForwardState.Waiting ? f.NextAttemptAt : f.UpdateDate), f.Error))
+                .ToListAsync();
+        }
+
+        if (task.Type != ExportTaskType.Backup)
         {
             await DescribeExportAsync(TaskSettingsJson.Read<DocumentExportSettings>(task.SettingsJson));
         }
@@ -104,6 +127,20 @@ public class DetailsModel : PageModel
         if (What.Count == 0)
         {
             What.Add((_l["Documents"].Value, _l["All documents"].Value));
+        }
+
+        if (Task.Type == ExportTaskType.Mail)
+        {
+            Destination.Add((_l["Mail to"].Value, s.MailTo ?? none));
+            Destination.Add((_l["Subject"].Value, s.MailSubject ?? DocumentExportSettings.DefaultMailSubject));
+            return;
+        }
+        if (Task.Type == ExportTaskType.Webhook)
+        {
+            Destination.Add((_l["Address"].Value, s.WebhookUrl ?? none));
+            Destination.Add((_l["Token"].Value, string.IsNullOrEmpty(s.ProtectedWebhookToken) ? none : "••••••"));
+            Destination.Add((_l["File"].Value, s.WebhookWithFile ? _l["Included"].Value : none));
+            return;
         }
 
         Destination.Add((_l["Target location"].Value, s.TargetLocationId is long target

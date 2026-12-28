@@ -311,6 +311,7 @@ public sealed class DocumentIngestService(
             ImportTaskId = importTaskId,
             ReviewState = reviewState,
             IsAutoFiled = reviewState == ReviewState.Reviewed && sidecar is null,
+            FiledAt = reviewState == ReviewState.Reviewed && sidecar is null ? now : null,
             SourceFrom = source?.From,
             SourceTo = source?.To,
             SourceSubject = source?.Subject,

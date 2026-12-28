@@ -265,7 +265,7 @@ public class TaskSchedulerService : BackgroundService
             else if (exportTask is not null)
             {
                 var runner = scope.ServiceProvider.GetRequiredService<ExportRunner>();
-                report = await runner.RunAsync(exportTask, ct);
+                report = await runner.RunAsync(exportTask, ct, retryAll: trigger.Options == ExportTaskService.RetryAll);
             }
             else if (trigger.Kind == TaskRunKind.Align)
             {
@@ -519,6 +519,7 @@ public class TaskSchedulerService : BackgroundService
             try
             {
                 await EvaluateSchedulesAsync(ct);
+                await QueueForwardsAsync(ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -586,6 +587,16 @@ public class TaskSchedulerService : BackgroundService
             .Where(r => r.Kind == TaskRunKind.Export && backups.Contains(r.TaskId)
                 && r.State != TaskRunState.Running && r.StartedAt < oldest)
             .ExecuteDeleteAsync(ct);
+    }
+
+    /// <summary>The forwarding rules have no schedule: they run as soon as a document waits for them.</summary>
+    private async Task QueueForwardsAsync(CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        foreach (var id in await scope.ServiceProvider.GetRequiredService<DocumentForwardService>().DueRulesAsync(DateTime.UtcNow, ct))
+        {
+            _queue.Enqueue(TaskRunKind.Export, id);
+        }
     }
 
     private async Task EvaluateSchedulesAsync(CancellationToken ct)

@@ -24,7 +24,11 @@ public sealed class TaskApiInvalid(IReadOnlyDictionary<string, string> errors) :
 public sealed class TaskApiService
 {
     public static readonly string[] ImportTypes = ["filesystem", "imap", "pop3", "smb"];
-    public static readonly string[] ExportTypes = ["backup", "export"];
+    public static readonly string[] ExportTypes = ["backup", "export", "mail", "webhook"];
+
+    private static ExportTaskType ParseExportType(string name) => Enum.Parse<ExportTaskType>(name, ignoreCase: true);
+
+    private static string ExportTypeName(ExportTaskType type) => type.ToString().ToLowerInvariant();
     public static readonly string[] ConnectionKinds = ["smb", "imap", "pop3", "googledrive", "onedrive"];
     public static readonly string[] RunKinds = ["import", "export", "scan", "align", "importgroup"];
     public static readonly string[] RunStates = ["running", "success", "failed", "cancelled"];
@@ -679,7 +683,7 @@ public sealed class TaskApiService
 
         if (!string.IsNullOrWhiteSpace(type))
         {
-            var wanted = Choice("type", type, ExportTypes) == "backup" ? ExportTaskType.Backup : ExportTaskType.Export;
+            var wanted = ParseExportType(Choice("type", type, ExportTypes));
             query = query.Where(t => t.Type == wanted);
         }
 
@@ -729,6 +733,8 @@ public sealed class TaskApiService
         {
             Id = item.Id, Name = item.Name, Type = item.Type, Enabled = item.Enabled, Cron = item.Cron, Busy = item.Busy,
             LastRun = item.LastRun, NextRun = item.NextRun, Backup = backup, Export = export,
+            Mail = task.Type == ExportTaskType.Mail ? new ForwardMailAnswer(form.MailTo ?? string.Empty, form.MailSubject ?? string.Empty, form.MailText) : null,
+            Webhook = task.Type == ExportTaskType.Webhook ? new ForwardWebhookAnswer(form.WebhookUrl ?? string.Empty, form.HasWebhookToken, form.WebhookWithFile) : null,
         };
     }
 
@@ -746,7 +752,7 @@ public sealed class TaskApiService
         var references = new List<Reference>();
         var fields = new BodyFields(body, string.Empty, errors, _l, references);
         fields.Text("name", v => form.Name = v ?? string.Empty);
-        fields.Choice("type", ExportTypes, v => form.Type = v == "backup" ? ExportTaskType.Backup : ExportTaskType.Export);
+        fields.Choice("type", ExportTypes, v => form.Type = ParseExportType(v));
         fields.Bool("enabled", v => form.IsEnabled = v);
         fields.Text("cron", v => form.CronExpression = v);
         if (fields.Object("backup") is { } backup)
@@ -769,6 +775,21 @@ public sealed class TaskApiService
             export.Text("sourceFolder", v => form.SourceFolder = v);
             export.Id("targetLocationId", RefKind.StorageLocation, v => form.TargetLocationId = v);
             export.Text("pathTemplate", v => form.PathTemplate = v ?? string.Empty);
+        }
+
+        if (fields.Object("mail") is { } mail)
+        {
+            mail.Text("to", v => form.MailTo = v);
+            mail.Text("subject", v => form.MailSubject = v);
+            mail.Text("text", v => form.MailText = v);
+        }
+
+        if (fields.Object("webhook") is { } webhook)
+        {
+            webhook.Text("url", v => form.WebhookUrl = v);
+            webhook.Text("token", v => form.WebhookToken = v);
+            form.ClearWebhookToken = webhook.IsNull("token");
+            webhook.Bool("withFile", v => form.WebhookWithFile = v);
         }
 
         await CheckReferencesAsync(references, errors, ct);
@@ -820,13 +841,16 @@ public sealed class TaskApiService
         [nameof(ExportTaskForm.TargetLocationId)] = "export.targetLocationId",
         [nameof(ExportTaskForm.TargetPath)] = "backup.targetPath",
         [nameof(ExportTaskForm.Retention)] = "backup.retention",
+        [nameof(ExportTaskForm.MailTo)] = "mail.to",
+        [nameof(ExportTaskForm.WebhookUrl)] = "webhook.url",
+        [nameof(ExportTaskForm.WebhookToken)] = "webhook.token",
     };
 
     private ExportTaskItem ExportItem(ExportTask task, Dictionary<long, TaskRunSummary> lastRuns) => new()
     {
         Id = task.Id,
         Name = task.Name,
-        Type = task.Type == ExportTaskType.Backup ? "backup" : "export",
+        Type = ExportTypeName(task.Type),
         Enabled = task.IsEnabled,
         Cron = task.CronExpression,
         Busy = _queue.IsBusy(TaskRunKind.Export, task.Id),

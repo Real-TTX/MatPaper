@@ -1624,4 +1624,27 @@
   <data name="The model gave no usable answer. Choose another one." xml:space="preserve"><value>Das Modell gab keine brauchbare Antwort. Wähle ein anderes.</value></data>
   <data name="The question was refused." xml:space="preserve"><value>Die Anfrage wurde abgelehnt.</value></data>
   <data name="The server cannot be reached." xml:space="preserve"><value>Der Server ist nicht erreichbar.</value></data>
+  <data name="Forward by mail" xml:space="preserve"><value>Per E-Mail weiterleiten</value></data>
+  <data name="Forward to a webhook" xml:space="preserve"><value>An Webhook weiterleiten</value></data>
+  <data name="Every document goes out once, as soon as it is filed. Documents from before are not sent." xml:space="preserve"><value>Jedes Dokument geht einmal hinaus, sobald es abgelegt ist. Ältere Dokumente werden nicht gesendet.</value></data>
+  <data name="Mail to" xml:space="preserve"><value>E-Mail an</value></data>
+  <data name="Several addresses separated by commas." xml:space="preserve"><value>Mehrere Adressen mit Komma trennen.</value></data>
+  <data name="Placeholders: {Title} {Date} {Year} {Month} {Correspondent} {Recipient} {DocumentType} {InvoiceNumber} {Id}." xml:space="preserve"><value>Platzhalter: {Title} {Date} {Year} {Month} {Correspondent} {Recipient} {DocumentType} {InvoiceNumber} {Id}.</value></data>
+  <data name="One mail per document, with its file and the XML of an e-invoice. At most 14 MB." xml:space="preserve"><value>Eine Mail pro Dokument, mit Datei und dem XML einer E-Rechnung. Höchstens 14 MB.</value></data>
+  <data name="Webhook" xml:space="preserve"><value>Webhook</value></data>
+  <data name="Leave blank to keep the stored token." xml:space="preserve"><value>Leer lassen, um das gespeicherte Token zu behalten.</value></data>
+  <data name="Optional. Sent as Authorization: Bearer." xml:space="preserve"><value>Optional. Wird als Authorization: Bearer gesendet.</value></data>
+  <data name="Remove the stored token" xml:space="preserve"><value>Gespeichertes Token entfernen</value></data>
+  <data name="Send the file along" xml:space="preserve"><value>Datei mitsenden</value></data>
+  <data name="Off: only the details as JSON." xml:space="preserve"><value>Aus: nur die Angaben als JSON.</value></data>
+  <data name="Enter an address that starts with https:// or http://." xml:space="preserve"><value>Bitte eine Adresse angeben, die mit https:// oder http:// beginnt.</value></data>
+  <data name="The token must not contain spaces or special characters." xml:space="preserve"><value>Das Token darf keine Leerzeichen oder Sonderzeichen enthalten.</value></data>
+  <data name="{0} document(s) are being sent." xml:space="preserve"><value>{0} Dokument(e) werden gesendet.</value></data>
+  <data name="As soon as a document is filed" xml:space="preserve"><value>Sobald ein Dokument abgelegt ist</value></data>
+  <data name="Forwarded documents" xml:space="preserve"><value>Weitergeleitete Dokumente</value></data>
+  <data name="Send {0} document(s) that are in the archive already?" xml:space="preserve"><value>{0} schon vorhandene Dokument(e) senden?</value></data>
+  <data name="Send existing documents" xml:space="preserve"><value>Auch vorhandene senden</value></data>
+  <data name="Nothing forwarded yet." xml:space="preserve"><value>Noch nichts weitergeleitet.</value></data>
+  <data name="Sent" xml:space="preserve"><value>Gesendet</value></data>
+  <data name="Forwarded" xml:space="preserve"><value>Weitergeleitet</value></data>
 </root>

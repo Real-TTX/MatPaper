@@ -3,7 +3,7 @@
 @using MatPaper.Services
 @{
     ViewData["Breadcrumb"] = L["System / Export tasks"].Value;
-    var typeLabel = Model.Type switch { "export" => L["Export documents"].Value, "backup" => L["Full backup"].Value, _ => null };
+    var typeLabel = Model.Type switch { "export" => L["Export documents"].Value, "mail" => L["Forward by mail"].Value, "webhook" => L["Forward to a webhook"].Value, "backup" => L["Full backup"].Value, _ => null };
     var statusLabel = Model.Status switch { "enabled" => L["Enabled"].Value, "disabled" => L["Disabled"].Value, _ => null };
     var activeFilters = MatPaper.Services.FilterChipBar.From(ViewContext.HttpContext.Request,
         new MatPaper.Services.FilterSpec("Search", L["Search"].Value, Model.Search),
@@ -17,6 +17,8 @@
         <mp-toolbar-select name="Type" label='@L["Type"]' value="@Model.Type">
             <option value="all">@L["All"]</option>
             <option value="export">@L["Export documents"]</option>
+            <option value="mail">@L["Forward by mail"]</option>
+            <option value="webhook">@L["Forward to a webhook"]</option>
             <option value="backup">@L["Full backup"]</option>
         </mp-toolbar-select>
         <mp-toolbar-select name="Status" label='@L["Status"]' value="@Model.Status">
@@ -51,7 +53,7 @@
                 var sched = CronSchedule.Describe(t.CronExpression, Fmt.TimeZone);
                 <tr data-row-href="/System/ExportTasks/Details?id=@t.Id">
                     <td><div class="mat-table__name"><a href="/System/ExportTasks/Details?id=@t.Id">@t.Name</a></div></td>
-                    <td class="mat-hide-sm">@(t.Type == MatPaper.Data.ExportTaskType.Backup ? L["Full backup"].Value : L["Export documents"].Value)</td>
+                    <td class="mat-hide-sm">@L[ExportTaskService.TypeLabel(t.Type)]</td>
                     <td>
                         @if (t.IsEnabled)
                         {
@@ -63,7 +65,7 @@
                         }
                     </td>
                     <td class="mat-hide-sm">
-                        <span class="@(sched.IsValid ? "" : "mat-pill mat-pill--warn")">@sched.Text</span>
+                        <span class="@(sched.IsValid ? "" : "mat-pill mat-pill--warn")">@(t.Type is MatPaper.Data.ExportTaskType.Mail or MatPaper.Data.ExportTaskType.Webhook ? L["As soon as a document is filed"].Value : sched.Text)</span>
                         @if (sched.NextUtc is DateTime nextUtc)
                         {
                             <small class="mat-muted mp-block">@L["next:"] @Fmt.DateTime(nextUtc)</small>

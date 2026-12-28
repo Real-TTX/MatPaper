@@ -50,6 +50,7 @@ it asks; a client switches a function on only when its flag is there:
 | `upload-filing` | `title`, `storageLocation`, `isCommon` and `createNames` of an upload |
 | `number-ranges` | archive numbers count in number ranges: `archiveNumbers.ranges`, `archiveNumberPrefix` of a document, a change, a suggestion and `GET /archive-numbers/next` |
 | `recipients` | for whom a document is: `recipient` of a document, the filter, a change, an upload, a suggestion, import rules and groups and export tasks, and `GET`, `POST`, `PATCH`, `DELETE /recipients` (section "Recipients") |
+| `forwarding` | export tasks of the types `mail` and `webhook` (section "Export tasks") |
 | `reasons` | `reasons` of `GET /documents/{id}/suggestions`: what every field was recognised by |
 
 - Only the header `Authorization: Bearer mp_…` counts. The cookie of a signed-in browser does **not** open the API (its endpoints take
@@ -688,7 +689,7 @@ All under `/api/v1/tasks`.
 | `DELETE /import-groups/{id}/rules/{ruleId}` | put a rule on its own again |
 | `POST /import-groups/{id}/rules/{ruleId}/move` | one place up or down (`{"direction": "up"}` or `"down"`) |
 | `GET /import-groups/{id}/runs`, `GET /import-groups/{id}/documents` | as for a rule (the documents of all its rules) |
-| `GET /exports?q=&type=&enabled=` | export tasks by name (`type`: `backup`, `export`) |
+| `GET /exports?q=&type=&enabled=` | export tasks by name (`type`: `backup`, `export`, `mail`, `webhook`) |
 | `POST /exports`, `GET`/`PATCH`/`DELETE /exports/{id}` | create, read, change, delete |
 | `POST /exports/{id}/run`, `GET /exports/{id}/runs` | run now; its latest runs |
 | `GET /runs?kind=&state=&q=&sort=&page=1&pageSize=50` | the task history (System → Task history) |
@@ -977,7 +978,39 @@ Content-Type: application/json
 { "name": "Nachts sichern", "type": "backup", "backup": { "targetPath": "/backup", "includeConfig": true, "includeDocuments": true, "retention": 7 } }
 ```
 
-Checks: `name` "Name is required."; `export.targetLocationId` "A rule needs a target location." / "Choose a different target: the copies would land
+A **forwarding rule** has the type `mail` or `webhook`. The filters are those of `export` (its target is not used), `cron` is always `null`: every
+document goes out once, as soon as it is filed. The answer has `mail` or `webhook`; the token is only ever written.
+
+```json
+{ "name": "Buchhaltung", "type": "mail", "export": { "documentTypeId": 1 },
+  "mail": { "to": "belege@example.com", "subject": "{Correspondent} {Title}", "text": null } }
+```
+
+```json
+{ "name": "Buchhaltung", "type": "webhook", "export": { "documentTypeId": 1 },
+  "webhook": { "url": "https://example.com/hook", "token": "…", "withFile": true } }
+```
+
+A `PATCH` with an empty `token` keeps the stored one (`hasToken` in the answer), `null` takes it away.
+
+**What a webhook gets**: a `POST` with `X-MatPaper-Event: document.filed`, `X-MatPaper-Delivery` (the same id for every attempt: use it to recognise a
+repeated delivery) and, with a token, `Authorization: Bearer …`. With the file it is `multipart/form-data` with the parts `document` (the JSON below),
+`file` and, for an e-invoice with its XML kept beside it, `xml`; without the file the JSON is the body. Any `2xx` counts as received; redirects are
+not followed.
+
+```json
+{
+  "event": "document.filed", "deliveryId": "6f0c…", "rule": { "id": 9, "name": "Buchhaltung" },
+  "document": {
+    "id": 812, "title": "Stromabrechnung", "date": "2026-12-03", "filedAt": "2026-12-28T14:02:11Z",
+    "correspondent": { "id": 4, "name": "Stadtwerke" }, "recipient": null, "documentType": { "id": 1, "name": "Rechnung" }, "project": null,
+    "tags": ["Büro"], "archiveNumber": { "prefix": "ASN", "number": 17 }, "fileName": "rechnung.pdf", "fileSize": 48211,
+    "invoice": { "number": "R-7", "net": 100.00, "tax": 19.00, "gross": 119.00, "currency": "EUR", "dueDate": "2026-12-17", "isEInvoice": true }
+  }
+}
+```
+
+Checks: `mail.to`, `webhook.url` and `webhook.token` as on the page; `name` "Name is required."; `export.targetLocationId` "A rule needs a target location." / "Choose a different target: the copies would land
 in the location the documents come from."; `backup.targetPath` "Target path is required."; `backup.retention` "Retention must be at least 1.";
 `cron` as above. The filters of an export combine; `pathTemplate` has the placeholders of a storage location (`{Year}/{Title}{Ext}` when empty).
 

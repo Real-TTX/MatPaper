@@ -9,7 +9,8 @@ using MatPlatform;
 namespace MatPaper.Services;
 
 /// <summary>
-/// Executes <see cref="ExportTask"/>s. Currently every export type produces a full backup:
+/// Executes <see cref="ExportTask"/>s. They copy documents into another storage location, forward new ones
+/// (<see cref="DocumentForwardService"/>), or make a full backup:
 /// a <c>pg_dump</c> of the database plus (optionally) the configuration directory and the
 /// managed document storage, written as a single gzip-compressed tarball into the target
 /// path. Old backups beyond the configured retention count are pruned.
@@ -23,23 +24,32 @@ public sealed class ExportRunner
     private readonly DocumentStorageService _storage;
     private readonly ILogger<ExportRunner> _logger;
     private readonly MatCloudConnection _cloud;
+    private readonly DocumentForwardService _forwards;
 
-    public ExportRunner(AppDbContext db, AppConfig config, DocumentStorageService storage, ILogger<ExportRunner> logger, MatCloudConnection cloud)
+    public ExportRunner(AppDbContext db, AppConfig config, DocumentStorageService storage, ILogger<ExportRunner> logger, MatCloudConnection cloud,
+        DocumentForwardService forwards)
     {
         _db = db;
         _config = config;
         _storage = storage;
         _logger = logger;
         _cloud = cloud;
+        _forwards = forwards;
     }
 
-    public async Task<RunReport> RunAsync(ExportTask task, CancellationToken ct)
+    /// <param name="retryAll">A forwarding rule also tries again what waits or has failed (a person pressed "Run now").</param>
+    public async Task<RunReport> RunAsync(ExportTask task, CancellationToken ct, bool retryAll = false)
     {
         try
         {
             if (task.Type == ExportTaskType.Export)
             {
                 return await RunDocumentExportAsync(task, ct);
+            }
+
+            if (task.Type is ExportTaskType.Mail or ExportTaskType.Webhook)
+            {
+                return await _forwards.RunAsync(task, retryAll, ct);
             }
 
             var settings = TaskSettingsJson.Read<BackupSettings>(task.SettingsJson);
@@ -138,15 +148,7 @@ public sealed class ExportRunner
             .Include(d => d.DocumentType)
             .Where(d => d.UpdateState != UpdateState.Deleted && !d.IsStaged && d.RelativePath != "" && d.StorageLocationId != targetId);
 
-        if (s.TagIds.Count > 0) { var tags = s.TagIds; query = query.Where(d => d.DocumentTags.Any(t => tags.Contains(t.TagId))); }
-        if (s.RecipientId is long rid) { query = query.Where(d => d.RecipientId == rid); }
-        if (s.CorrespondentId is long cid) { query = query.Where(d => d.CorrespondentId == cid); }
-        if (s.DocumentTypeId is long tid) { query = query.Where(d => d.DocumentTypeId == tid); }
-        if (s.ProjectId is long pid) { query = query.Where(d => d.ProjectId == pid); }
-        if (s.OwnerUserId is long oid) { query = query.Where(d => d.OwnerId == oid); }
-        if (s.SourceLocationId is long lid) { query = query.Where(d => d.StorageLocationId == lid); }
-        var folder = (s.SourceFolder ?? string.Empty).Trim().Trim('/', '\\').Replace('\\', '/');
-        if (folder.Length > 0) { var prefix = folder + "/"; query = query.Where(d => d.RelativePath.StartsWith(prefix)); }
+        query = DocumentForwardService.Matching(query, s);
 
         var documents = await query.OrderBy(d => d.Id).ToListAsync(ct);
 

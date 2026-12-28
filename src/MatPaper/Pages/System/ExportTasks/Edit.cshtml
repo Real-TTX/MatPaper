@@ -1,5 +1,6 @@
 @page "/System/ExportTasks/Edit"
 @model MatPaper.Pages.System.ExportTasks.EditModel
+@using MatPaper.Services
 @{
     ViewData["Breadcrumb"] = Model.IsEdit ? L["System / Export tasks / Edit"].Value : L["System / Export tasks / New"].Value;
     ViewData["Heading"] = Model.IsEdit ? Model.Input.Name : L["New export task"].Value;
@@ -17,16 +18,17 @@
                 <mp-field asp-for="Input.Name" label='@L["Name"]' placeholder='@L["e.g. Nightly backup"]' />
                 <mp-field asp-for="Input.Type" kind="select" label='@L["Type"]' asp-items="Model.TypeOptions" />
                 <mp-field asp-for="Input.IsEnabled" kind="switch" label='@L["Enabled"]' full="true" />
-                <div class="mat-field--full"><mp-schedule asp-for="Input.CronExpression" label='@L["Schedule"]' /></div>
+                <div class="mat-field--full" data-show-if="Input.Type" data-show-value="0,1"><mp-schedule asp-for="Input.CronExpression" label='@L["Schedule"]' /></div>
             </div>
         </div>
     </div>
 
-    <div class="mat-stack" data-show-if="Input.Type" data-show-value="1">
+    <div class="mat-stack" data-show-if="Input.Type" data-show-value="1,2,3">
         <div class="mat-card">
             <div class="mat-card__head"><h2 class="mat-card__title">@L["Which documents"]</h2></div>
             <div class="mat-card__body mat-stack">
                 <p class="mat-muted">@L["All filters have to match. Leave a filter empty to ignore it."]</p>
+                <p class="mat-muted" data-show-if="Input.Type" data-show-value="2,3">@L["Every document goes out once, as soon as it is filed. Documents from before are not sent."]</p>
                 <div class="mat-form__grid">
                     @if (Model.TagOptions.Count > 0)
                     {
@@ -43,6 +45,9 @@
             </div>
         </div>
 
+    </div>
+
+    <div class="mat-stack" data-show-if="Input.Type" data-show-value="1">
         <div class="mat-card">
             <div class="mat-card__head"><h2 class="mat-card__title">@L["Where to"]</h2></div>
             <div class="mat-card__body">
@@ -51,6 +56,45 @@
                               help='@L["Pick the location the copies go to."]' full="true" />
                     <mp-field asp-for="Input.PathTemplate" label='@L["Path in the target"]' placeholder="{Year}/{Title}{Ext}" mono="true" full="true"
                               help='@L["Placeholders: {Year} {Month} {Date} {Title} {Recipient} {Correspondent} {DocumentType} {Asn} {Ext} {Id}. Example: {Year}/{Title}{Ext}. Copies that already exist are left alone."]' />
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mat-stack" data-show-if="Input.Type" data-show-value="2">
+        <div class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">@L["Mail"]</h2></div>
+            <div class="mat-card__body mat-stack">
+                @if (Model.MailWay == PaperMailWay.None)
+                {
+                    <div class="mat-alert mat-alert--warning"><mp-icon name="alert" /><div class="mat-alert__body">@L["No mail goes out: connect MatCloud."] <a href="/System/AppConnections">@L["App connections"]</a></div></div>
+                }
+                <div class="mat-form__grid">
+                    <mp-field asp-for="Input.MailTo" label='@L["Mail to"]' placeholder="belege@example.com" inputmode="email" full="true"
+                              help='@L["Several addresses separated by commas."]' />
+                    <mp-field asp-for="Input.MailSubject" label='@L["Subject"]' placeholder="{Title}" full="true"
+                              help='@L["Placeholders: {Title} {Date} {Year} {Month} {Correspondent} {Recipient} {DocumentType} {InvoiceNumber} {Id}."]' />
+                    <mp-field asp-for="Input.MailText" kind="textarea" rows="4" label='@L["Text"]' full="true"
+                              help='@L["One mail per document, with its file and the XML of an e-invoice. At most 14 MB."]' />
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="mat-stack" data-show-if="Input.Type" data-show-value="3">
+        <div class="mat-card">
+            <div class="mat-card__head"><h2 class="mat-card__title">@L["Webhook"]</h2></div>
+            <div class="mat-card__body">
+                <div class="mat-form__grid">
+                    <mp-field asp-for="Input.WebhookUrl" kind="url" label='@L["Address"]' placeholder="https://" mono="true" full="true" />
+                    <mp-field asp-for="Input.WebhookToken" kind="password" label='@L["Token"]' autocomplete="off" full="true"
+                              help='@(Model.Input.HasWebhookToken ? L["Leave blank to keep the stored token."].Value : L["Optional. Sent as Authorization: Bearer."].Value)' />
+                    @if (Model.Input.HasWebhookToken)
+                    {
+                        <mp-field asp-for="Input.ClearWebhookToken" kind="switch" label='@L["Remove the stored token"]' full="true" />
+                    }
+                    <mp-field asp-for="Input.WebhookWithFile" kind="switch" label='@L["Send the file along"]' full="true"
+                              help='@L["Off: only the details as JSON."]' />
                 </div>
             </div>
         </div>

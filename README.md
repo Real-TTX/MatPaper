@@ -165,6 +165,7 @@ sign-in page.
 - **Metadata files** (`.matpaper.json`) next to the documents, so an archive can be read back into a
   fresh database
 - Import (IMAP / POP3 / filesystem / SMB) and export/backup tasks; backups also to **MatCloud**
+- **Forwarding rules**: every newly filed document that matches goes out once, by mail (bookkeeping software) or to a webhook
 - **MatAi** (optional, off by default, System → App connections): asked about a document in the inbox when the recognition left a field open; its answers are
   checked against the text and wait as suggestions
 - **MatCloud** (System → App connections): connected with a code confirmed in MatCloud, documents go **by mail** (to the tax advisor by default) through it, backups are kept there
@@ -412,6 +413,20 @@ everything it knew; missing types, correspondents and tags are created by name, 
 recipient or project is only taken when it exists. What another program added to the file is kept.
 
 ## Connections and OAuth
+
+**Forwarding rules** (System → Export tasks, types *Forward by mail* and *Forward to a webhook*) send every newly filed document that
+matches their filters, for example all invoices of one company to the upload address of the bookkeeping software:
+
+- A document is *filed* when somebody confirms it in the inbox, or an import rule files it past the inbox (then as soon as its text is read).
+  It goes out within about a minute, and **once per rule**. Something changed later (a tag) can still make it match.
+- Only documents filed since the rule was made, switched on again or given other filters count. *Send existing documents* on the page of the
+  rule also sends what is in the archive already.
+- **Mail** goes through MatSMTP or MatCloud: one mail per document with its file and the XML of an e-invoice, at most 14 MB. The receiver may
+  have to allow the sender address.
+- **Webhook**: a `POST` as `multipart/form-data` with the parts `document` (JSON), `file` and `xml` (e-invoices), or only the JSON;
+  the payload is in [docs/API.md](docs/API.md#export-tasks).
+- What fails is tried again after 5 and 30 minutes, 2, 12 and 24 hours, then it stays *Failed* until somebody presses *Run now*. A mail that was
+  cut off by a restart is not repeated by itself, because it may have arrived.
 
 **Connections** (System → Connections) hold *where* something is and *how to sign in*:
 SMB shares, IMAP/POP3 mailboxes, Google Drive and OneDrive. Storage locations and import tasks

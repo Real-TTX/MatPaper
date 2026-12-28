@@ -63,6 +63,8 @@ public class IndexModel : PageModel
         query = Type switch
         {
             "backup" => query.Where(t => t.Type == ExportTaskType.Backup),
+            "mail" => query.Where(t => t.Type == ExportTaskType.Mail),
+            "webhook" => query.Where(t => t.Type == ExportTaskType.Webhook),
             "export" => query.Where(t => t.Type == ExportTaskType.Export),
             _ => query
         };

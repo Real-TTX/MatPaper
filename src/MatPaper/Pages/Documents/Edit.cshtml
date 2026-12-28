@@ -276,6 +276,11 @@
                         }
                         <dt>@L["Added"]</dt>
                         <dd>@Fmt.DateTime(Model.AddedDate)</dd>
+                        @foreach (var f in Model.Forwards)
+                        {
+                            <dt>@L["Forwarded"]</dt>
+                            <dd>@Fmt.DateTime(f.SentAt) · @f.Rule</dd>
+                        }
                     </dl>
                 </div>
             </div>

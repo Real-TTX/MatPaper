@@ -261,6 +261,11 @@ public class EditModel : PageModel
         FillPreview(document);
         await BuildOptionListsAsync(SelectedTagIds);
         await BuildAccessViewAsync(document, HttpContext.RequestAborted);
+        Forwards = await _db.DocumentForwards.AsNoTracking()
+            .Where(f => f.DocumentId == Id && f.State == DocumentForwardState.Sent)
+            .OrderByDescending(f => f.SentAt)
+            .Select(f => new ForwardView(f.SentAt, f.ExportTask!.Name))
+            .ToListAsync(HttpContext.RequestAborted);
         ShareLinks = await _shareLinks.ListForDocumentAsync(Id, HttpContext.RequestAborted);
         ShareBaseUrl = $"{Request.Scheme}://{Request.Host}";
 
@@ -272,6 +277,11 @@ public class EditModel : PageModel
             NumberRanges = await _numbers.ListAsync(HttpContext.RequestAborted);
         }
     }
+
+    public sealed record ForwardView(DateTime? SentAt, string Rule);
+
+    /// <summary>When a rule forwarded the document (by mail, to a webhook).</summary>
+    public IReadOnlyList<ForwardView> Forwards { get; private set; } = [];
 
     /// <summary>Populates the ownership / sharing / review view-model for the current viewer.</summary>
     private async Task BuildAccessViewAsync(Document document, CancellationToken ct)

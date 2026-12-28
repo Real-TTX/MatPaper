@@ -85,6 +85,12 @@ public class Document : BaseEntity
     /// </summary>
     public bool IsAutoFiled { get; set; }
 
+    /// <summary>
+    /// When the document was taken into the archive for the first time: confirmed in the inbox, or filed by an import rule. Null for documents from before this
+    /// was noted and for ones that came back with their metadata file. The forwarding rules go by it.
+    /// </summary>
+    public DateTime? FiledAt { get; set; }
+
     /// <summary>Where each field got its value from and why (JSON, see <see cref="Services.Recognition.RecognitionNotes"/>).</summary>
     public string? Recognition { get; set; }
 

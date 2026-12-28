@@ -26,6 +26,7 @@ public class AppDbContext : DbContext
     public DbSet<ImportTask> ImportTasks => Set<ImportTask>();
     public DbSet<ImportGroup> ImportGroups => Set<ImportGroup>();
     public DbSet<ExportTask> ExportTasks => Set<ExportTask>();
+    public DbSet<DocumentForward> DocumentForwards => Set<DocumentForward>();
     public DbSet<TaskRun> TaskRuns => Set<TaskRun>();
     public DbSet<ShareLink> ShareLinks => Set<ShareLink>();
     public DbSet<Connection> Connections => Set<Connection>();
@@ -69,12 +70,22 @@ public class AppDbContext : DbContext
         modelBuilder.Entity<ImportTask>().ToTable("ImportTask");
         modelBuilder.Entity<ImportGroup>().ToTable("ImportGroup");
         modelBuilder.Entity<ExportTask>().ToTable("ExportTask");
+        modelBuilder.Entity<DocumentForward>().ToTable("DocumentForward");
         modelBuilder.Entity<TaskRun>().ToTable("TaskRun");
         modelBuilder.Entity<ShareLink>().ToTable("ShareLink");
         modelBuilder.Entity<Connection>().ToTable("Connection");
         modelBuilder.Entity<ApiKey>().ToTable("ApiKey");
         modelBuilder.Entity<DeviceLink>().ToTable("DeviceLink");
         modelBuilder.Entity<DocumentTombstone>().ToTable("DocumentTombstone");
+
+        // A document goes through a rule once.
+        modelBuilder.Entity<DocumentForward>(entity =>
+        {
+            entity.HasIndex(f => new { f.ExportTaskId, f.DocumentId }).IsUnique();
+            entity.HasIndex(f => f.DocumentId);
+            entity.HasOne(f => f.ExportTask).WithMany().HasForeignKey(f => f.ExportTaskId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(f => f.Document).WithMany().HasForeignKey(f => f.DocumentId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         // A key is looked up by its prefix, then its hash is compared.
         modelBuilder.Entity<ApiKey>(entity =>

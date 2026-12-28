@@ -99,7 +99,27 @@ public enum ImportTaskType
 public enum ExportTaskType
 {
     Backup = 0,
-    Export = 1
+
+    /// <summary>Copies documents into another storage location.</summary>
+    Export = 1,
+
+    /// <summary>Forwards every newly filed document by mail.</summary>
+    Mail = 2,
+
+    /// <summary>Forwards every newly filed document to a webhook.</summary>
+    Webhook = 3
+}
+
+/// <summary>Where a <see cref="DocumentForward"/> stands.</summary>
+public enum DocumentForwardState
+{
+    /// <summary>Goes out with the next run after <see cref="DocumentForward.NextAttemptAt"/>.</summary>
+    Waiting = 0,
+    Sending = 1,
+    Sent = 2,
+
+    /// <summary>Given up; "Run now" tries again.</summary>
+    Failed = 3
 }
 
 public enum TaskRunKind
